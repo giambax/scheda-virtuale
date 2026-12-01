@@ -350,23 +350,21 @@ function renderTime() {
 // Seriale
 // ogni pezzo ricevuto: { n USART, text, hex, cls, ms tempo simulato }. La vista (testo/HEX, ora) si
 // applica al momento del disegno, così cambiarla ridisegna tutto lo storico.
-const SER = { hex: false, ts: false, bol: true };
-function serialFmt(c) {
-  const stamp = () => SER.ts ? `[${(c.ms / 1000).toFixed(3).replace('.', ',')} s] ` : '';
+// Vista Testo: un piccolo terminale (term-seriale.js) con \r, ESC[K, ESC[2J…; ogni riga è un <div> che si
+// riscrive solo quando cambia. Vista HEX: spazi di byte, un <span> per pezzo (serialFmt).
+const SER = { hex: false, ts: false, bol: true, term: new TermSeriale(), els: new Map() };
+const serialStamp = ms => SER.ts ? `[${(ms / 1000).toFixed(3).replace('.', ',')} s] ` : '';
+function serialFmt(c) {   // solo HEX (un pezzo senza byte, es. console del compilatore: com'è)
   let out = '';
-  if (SER.hex && c.hex) {
-    for (let i = 0; i < c.hex.length; i += 2) {
-      if (SER.bol) { out += stamp(); SER.bol = false; }
-      const b = c.hex.substr(i, 2).toUpperCase();
-      out += b + ' ';
-      if (b === '0A') { out += '\n'; SER.bol = true; }
-    }
+  if (!c.hex) {
+    for (const ch of c.text) { if (SER.bol && ch !== '\n') { out += serialStamp(c.ms); SER.bol = false; } out += ch; if (ch === '\n') SER.bol = true; }
     return out;
   }
-  for (const ch of c.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')) {
-    if (SER.bol && ch !== '\n') { out += stamp(); SER.bol = false; }
-    out += ch;
-    if (ch === '\n') SER.bol = true;
+  for (let i = 0; i < c.hex.length; i += 2) {
+    if (SER.bol) { out += serialStamp(c.ms); SER.bol = false; }
+    const b = c.hex.substr(i, 2).toUpperCase();
+    out += b + ' ';
+    if (b === '0A') { out += '\n'; SER.bol = true; }
   }
   return out;
 }
@@ -376,26 +374,48 @@ function serialSpan(c) {
   span.textContent = serialFmt(c);
   return span;
 }
+function serialLineEl(l) {
+  let el = SER.els.get(l);
+  if (!el) { el = document.createElement('div'); el.className = 'tl'; SER.els.set(l, el); $('#serial').appendChild(el); }
+  el.textContent = l.t.length ? serialStamp(l.ms) : '';
+  for (let i = 0; i < l.t.length;) {                         // caratteri consecutivi con la stessa classe = un <span>
+    let j = i; while (j < l.t.length && l.k[j] === l.k[i]) j++;
+    const txt = l.t.slice(i, j).join('');
+    if (l.k[i]) { const sp = document.createElement('span'); sp.className = l.k[i]; sp.textContent = txt; el.appendChild(sp); }
+    else el.appendChild(document.createTextNode(txt));
+    i = j;
+  }
+}
+function serialTermWrite(text, cls, ms) {
+  const { toccate, rimosse } = SER.term.write(text, cls, ms);
+  for (const l of rimosse) { const el = SER.els.get(l); if (el) el.remove(); SER.els.delete(l); }
+  for (const l of toccate) serialLineEl(l);
+}
+function serialTermReset() { SER.term.reset(); SER.els.clear(); $('#serial').innerHTML = ''; }
+function serialTermText() { return SER.term.testo(l => serialStamp(l.ms)); }
 // ms: ora del pezzo (simulata; per la scheda vera, scheda-vera.js, il tempo da quando la porta è aperta)
 function appendSerial(n, text, cls, hex, ms = S.ms) {
   S.uart[n] = true;
-  if (!S.serialChunks.length) { $('#serial').innerHTML = ''; SER.bol = true; }
+  if (!S.serialChunks.length) { serialTermReset(); SER.bol = true; }
   const c = { n, text, cls, hex, ms };
   S.serialChunks.push(c);
   if (S.serialChunks.length > 20000) S.serialChunks.splice(0, 5000);
   if (n === S.uartSel || cls) {
     const term = $('#serial');
     const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;   // se l'utente è salito, non lo riporto giù
-    term.appendChild(serialSpan(c));
-    while (term.childNodes.length > 4000) term.removeChild(term.firstChild);
+    if (SER.hex) { term.appendChild(serialSpan(c)); while (term.childNodes.length > 4000) term.removeChild(term.firstChild); }
+    else serialTermWrite(c.text, c.cls, c.ms);
     if (atBottom) term.scrollTop = term.scrollHeight;
     if (cls === 'pf' && !S.pfNoted) {
       S.pfNoted = true;
-      const note = document.createElement('span');
-      note.className = 'note';
-      note.textContent = '\n[printf non collegato alla UART: sulla scheda vera questo testo non uscirebbe. Definisci __io_putchar() che chiama HAL_UART_Transmit()]\n';
-      term.appendChild(note);
-      SER.bol = true;
+      const nota = '\n[printf non collegato alla UART: sulla scheda vera questo testo non uscirebbe. Definisci __io_putchar() che chiama HAL_UART_Transmit()]\n';
+      if (SER.hex) {
+        const note = document.createElement('span');
+        note.className = 'note';
+        note.textContent = nota;
+        term.appendChild(note);
+        SER.bol = true;
+      } else serialTermWrite(nota, 'note', c.ms);
     }
   }
   if (!$('#pane-serial').classList.contains('active')) $('#serial-dot').hidden = false;
@@ -413,9 +433,10 @@ function renderUartTabs() {
 }
 function redrawSerial() {
   const term = $('#serial');
-  term.innerHTML = '';
+  serialTermReset();
   SER.bol = true;
-  for (const c of S.serialChunks) if (c.n === S.uartSel || c.cls) term.appendChild(serialSpan(c));
+  for (const c of S.serialChunks) if (c.n === S.uartSel || c.cls) { if (SER.hex) term.appendChild(serialSpan(c)); else SER.term.write(c.text, c.cls, c.ms); }
+  if (!SER.hex) for (const l of SER.term.lines) serialLineEl(l);
   term.scrollTop = term.scrollHeight;
 }
 // baud della USART scelta (da HAL_UART_Init del programma) contro quello del monitor
@@ -427,8 +448,10 @@ function serialBaudCheck() {
 }
 function serialDownload() {
   SER.bol = true;
-  const txt = S.serialChunks.filter(c => c.n === S.uartSel || c.cls).map(serialFmt).join('');
-  redrawSerial();
+  let txt;
+  if (SER.hex) txt = S.serialChunks.filter(c => c.n === S.uartSel || c.cls).map(serialFmt).join('');
+  else { redrawSerial(); txt = serialTermText(); }   // il testo com'è a schermo, senza codici
+  if (SER.hex) redrawSerial();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
   a.download = `seriale-USART${S.uartSel}-${(S.proj && S.proj.name) || 'progetto'}${SER.hex ? '-hex' : ''}.txt`;
@@ -671,7 +694,7 @@ function resetSimState() {
   const vera = S.serialChunks.filter(c => c.n === 'V');
   Object.assign(S, { ports: {}, pwm: {}, adc: {}, ms: 0, tick: 0, primask: 0, irq: {}, irqRate: {}, irqLast: null, uart: vera.length || S.uartSel === 'V' ? { V: true } : {}, serialChunks: vera, baud: {}, pinsKey: '', pfNoted: false });
   for (const k of Object.keys(S.inputs)) { if (!S.inputs[k].latched) delete S.inputs[k]; }
-  $('#serial').innerHTML = '';
+  serialTermReset();
   if (vera.length) redrawSerial();
   $('#irqs').innerHTML = '<span class="muted small">Nessun interrupt finora.</span>';
   if (window.laReset) laReset();
@@ -703,7 +726,7 @@ function wire() {
   $('#btn-help').addEventListener('click', () => $('#help').showModal());
   $('#btn-refresh').addEventListener('click', loadProjects);
   $('#filter').addEventListener('input', renderProjects);
-  $('#serial-clear').addEventListener('click', () => { S.serialChunks = []; $('#serial').innerHTML = ''; SER.bol = true; });
+  $('#serial-clear').addEventListener('click', () => { S.serialChunks = []; serialTermReset(); SER.bol = true; });
   $('#serial-view').addEventListener('change', e => { SER.hex = e.target.value === 'hex'; redrawSerial(); });
   $('#serial-ts').addEventListener('change', e => { SER.ts = e.target.checked; redrawSerial(); });
   $('#serial-save').addEventListener('click', serialDownload);

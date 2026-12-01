@@ -220,6 +220,7 @@ select:focus, input:focus { border-color: var(--accent); }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .terminal { flex: 1; margin: 0; padding: 12px; overflow: auto; background: #0c0c0d; color: #e4e2dd; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; min-height: 200px; }
+.terminal .tl { min-height: 1.5em; }
 .terminal .pf { color: #f5c26b; }
 .terminal .note { color: #7d8794; font-style: italic; }
 .serial-send { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }

@@ -6,8 +6,8 @@
 // si mandano agli ingressi della scheda i livelli letti sui nodi ("I porta pin livello").
 // Usa S, $, esc, cmd, addLog, pinInfo, parseKey, ADC_PIN di app.js, SEG_SHAPE/SEG_DIGIT/buzzSet di devices.js,
 // SV di local-server.js. Il circuito si salva nel progetto come file ".breadboard.json".
-import * as K from './circuito.js?v=2026-11-26q';
-import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello } from './bus.js?v=2026-11-26q';
+import * as K from './circuito.js?v=2026-12-01a';
+import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello } from './bus.js?v=2026-12-01a';
 
 const P = 10;                       // pixel SVG per passo (0,1")
 const NS = 'http://www.w3.org/2000/svg';
@@ -984,10 +984,9 @@ function premi(id, on) {
 // encoder KY-040: uno scatto = 4 fronti in quadratura (orario: prima CLK, poi DT)
 function scatto(id, dir) {
   const seq = dir > 0 ? [[1, 0], [1, 1], [0, 1], [0, 0]] : [[0, 1], [1, 1], [1, 0], [0, 0]];
-  const sw = (B.enc[id] || [0, 0, 0])[2];
   B.encCoda = (B.encCoda || Promise.resolve()).then(() => new Promise(res => {
     let i = 0;
-    const passo = () => { const [a, b] = seq[i]; B.enc[id] = [a, b, sw]; aggiornaIngressi(); if (++i < seq.length) setTimeout(passo, 12); else res(); };
+    const passo = () => { const [a, b] = seq[i]; B.enc[id] = [a, b, (B.enc[id] || [0, 0, 0])[2]]; aggiornaIngressi(); if (++i < seq.length) setTimeout(passo, 12); else res(); };
     passo();
   }));
   B.encPos[id] = (B.encPos[id] || 0) + dir;
@@ -1432,6 +1431,10 @@ function tasti(ev) {
     else if (B.sel.size) { ev.preventDefault(); elimina(); }
   }
   else if (k === 'escape') { if (annullaComando()) ev.preventDefault(); }
+  else if ((k === 'arrowleft' || k === 'arrowright') && !ev.shiftKey) {   // encoder selezionato: ◀ antiorario, ▶ orario, uno scatto a ogni pressione
+    const enc = B.bb.comps.filter(c => B.sel.has(c.id) && c.type === 'encoder');
+    if (enc.length === 1 && B.sel.size === 1) { ev.preventDefault(); if (!ev.repeat) scatto(enc[0].id, k === 'arrowright' ? 1 : -1); }
+  }
   else if (k === '?' || (ev.shiftKey && k === "'")) { ev.preventDefault(); $('#bb-aiuto').showModal(); }
 }
 function aggiornaBottoni() {
@@ -1474,7 +1477,7 @@ function pannelloProprieta() {
   if (c.type === 'seg7' || c.type === 'seg7x3') h += ` <label>tipo <select data-k="anode"><option value="0" ${o.anode ? '' : 'selected'}>catodo comune (${c.type === 'seg7' ? '5161AS' : '5361AS'})</option><option value="1" ${o.anode ? 'selected' : ''}>anodo comune (${c.type === 'seg7' ? '5161BS' : '5361BS'})</option></select></label>`;
   if (c.type === 'npn' || c.type === 'pnp') h += ` <label>β (hFE) <input data-k="beta" type="number" min="10" max="1000" value="${o.beta}" style="width:5em"></label>`;
   if (c.type === 'pot') h += ` <label>cursore <input data-pos type="range" min="0" max="100" value="${Math.round(o.pos * 100)}"></label>`;
-  if (c.type === 'encoder') h += ` <button class="small" data-enc="-1">↺</button><button class="small" data-enc="1">↻</button> <span class="muted small">rotella sulla manopola, clic = SW</span>`;
+  if (c.type === 'encoder') h += ` <button class="small" data-enc="-1" title="Uno scatto antiorario (tasto ←)">◀ ↺</button><button class="small" data-enc="1" title="Uno scatto orario (tasto →)">↻ ▶</button> <span class="muted small">frecce ← → con l'encoder selezionato, rotella sulla manopola, clic = SW</span>`;
   if (c.type === 'buzzer') h += ` <label class="small"><input type="checkbox" data-suono ${B.suono && B.suono.has(c.id) ? 'checked' : ''}> suono</label>`;
   if (c.type === 'button') h += ' <span class="muted small">tieni premuto il tasto nero</span>';
   if (K.STRUMENTI.includes(c.type)) h += ' <button type="button" class="small" data-pannello>Pannello…</button> <span class="muted small">(anche con doppio clic sullo strumento)</span>';
@@ -1667,6 +1670,7 @@ function monta() {
           <tr><td><kbd>R</kbd></td><td>ruota la selezione di 90° (componenti, ponticelli e fili)</td></tr>
           <tr><td><kbd>M</kbd> / <kbd>C</kbd></td><td>sposta / copia la selezione: muovi il mouse e clicca</td></tr>
           <tr><td><kbd>Canc</kbd> o <kbd>⌫</kbd></td><td>elimina (durante un filo: toglie l'ultimo angolo)</td></tr>
+          <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>encoder selezionato: uno scatto antiorario / orario a ogni pressione</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>annulla il comando in corso, poi toglie la selezione</td></tr>
           <tr><td><kbd>F</kbd></td><td>adatta tutto alla finestra</td></tr>
           <tr><td><kbd>V</kbd></td><td>cambia la vista al centro: Breadboard → Schema → Scheda e dispositivi (anche dai pulsanti in alto sul banco)</td></tr>

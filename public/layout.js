@@ -1,8 +1,10 @@
 // layout.js — il "banco di lavoro" (24/11/2026, tappa A): cassetto dei progetti (☰), pannello a schede in
-// basso che si alza, si abbassa e si ridimensiona, tema scuro/chiaro, guida al primo avvio (5 passi).
+// basso che si alza, si abbassa e si ridimensiona, tema scuro/chiaro, giro guidato al primo avvio.
 // Usa $, showTab di app.js. Le preferenze stanno in localStorage (solo comodità di chi guarda).
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const root = document.documentElement;
+// valore di "sv-tour" quando il giro è stato visto: cambiandolo, il giro nuovo parte una volta anche per chi aveva visto il vecchio
+const VERSIONE_GIRO = 'fatto2';
 
 // altezza della barra in alto (va a capo su schermi stretti)
 const top = document.querySelector('header.top');
@@ -20,13 +22,13 @@ export function cassettoAperto(v) {
 document.getElementById('btn-cassetto').addEventListener('click', () => cassettoAperto(!document.body.classList.contains('cassetto-aperto')));
 document.addEventListener('pointerdown', e => {
   if (!document.body.classList.contains('cassetto-aperto')) return;
-  if (cassetto.contains(e.target) || e.target.closest('#btn-cassetto') || e.target.closest('dialog')) return;
+  if (cassetto.contains(e.target) || e.target.closest('#btn-cassetto') || e.target.closest('dialog') || e.target.closest('.tour-card')) return;
   cassettoAperto(false);
 });
 // scelto un progetto dall'elenco: il cassetto si chiude
 document.getElementById('projlist').addEventListener('click', e => { if (e.target.closest('.proj')) setTimeout(() => cassettoAperto(false), 120); });
 // nessun progetto ancora: si apre da solo
-setTimeout(() => { if ((typeof S === 'undefined' || !S.selId) && !card && ls.get('sv-tour') === 'fatto') cassettoAperto(true); }, 1500);
+setTimeout(() => { if ((typeof S === 'undefined' || !S.selId) && !card && ls.get('sv-tour') === VERSIONE_GIRO) cassettoAperto(true); }, 1500);
 
 // ------------------------------------------------------------------
 // Pannello in basso
@@ -114,36 +116,44 @@ bTema.addEventListener('click', () => {
 });
 
 // ------------------------------------------------------------------
-// Guida al primo avvio: 5 passi, riapribile dal "?" del banco o dal cassetto
+// Giro guidato al primo avvio (fase Q2: l'interfaccia di oggi), riapribile da «Guida rapida» nel cassetto o dalla guida «?».
+// el: elenco di selettori, vale il primo che si vede; cassetto: il passo mostra un pulsante dentro il cassetto ☰.
 const PASSI = [
-  { el: '#palette', t: '1. Metti un componente', p: 'Trascina un componente dalla palette sulla breadboard (o cliccalo e poi clicca dove posarlo). I fori verdi dicono dove si aggancia, quelli rossi dove no. R lo ruota.' },
-  { el: '#bb-svg', t: '2. Fai un filo', p: 'Clicca un foro o un pin della Nucleo, poi clicca l\'arrivo: il filo si fa da solo, a 90°, rosso per 5V/3V3, nero per GND. Esc annulla, W fa partire un filo dal punto sotto il mouse.' },
-  { el: '#btn-cassetto', t: '3. Carica il codice', p: 'Nel menu ☰ apri o crea un progetto (📁 Cartella o 🗜 Zip del progetto CubeIDE, oppure ＋ Nuovo). Il codice si scrive nella scheda Codice qui sotto.' },
-  { el: '#btn-run', t: '4. Avvia', p: 'Compila e fa partire la scheda virtuale: LED e display della breadboard si accendono con le correnti vere, i pulsanti si premono con il mouse.' },
-  { el: '#pannello .tab[data-tab="scope"]', t: '5. Guarda i segnali', p: 'Nella scheda Segnali c\'è l\'analizzatore logico dei pin; in Registro gli avvisi del laboratorio (corti, LED senza resistenza, pin oltre 25 mA).' },
+  { el: ['#palette'], t: 'Componenti', p: 'La palette a sinistra ha 10 gruppi (componenti di base, breadboard, LED e diodi, display, transistor, pulsanti ed encoder, motori, sensori, memorie, strumenti da banco) e la casella «Cerca componente». Trascina un componente sulla breadboard o cliccalo e poi clicca dove posarlo: R lo ruota.' },
+  { el: ['#bb-preset'], t: 'Preset del banco', p: '▦ Preset: parti da una breadboard già collegata a 3V3/5V e GND, da tre breadboard unite… oppure salva il tuo banco come preset (anche con il codice) e ritrovalo dopo.' },
+  { el: ['#bb-svg'], t: 'Fili', p: 'Clicca un foro o un pin della Nucleo, poi l\'arrivo: il filo si fa da solo a 90°, rosso per 5V/3V3, nero per GND. W parte dal foro sotto il mouse, Esc annulla. I nomi dei pin restano leggibili sopra i fili.' },
+  { el: ['#sel-esempio'], cassetto: true, t: 'Progetti ed esempi', p: 'Nel menu ☰: ＋ Nuovo, ＋ Da esempio… (15 progetti pronti con codice e circuito montato: LED e pulsante, timer, display, encoder, servo, ADC, UART, I2C, SPI…), 📁 Cartella e 🗜 Zip del progetto CubeIDE, 📂 Collega una cartella per lavorare sui file del disco.' },
+  { el: ['#btn-cubeide', '#cassetto .carica'], cassetto: true, t: 'CubeIDE e scheda vera', p: '⬇ Per CubeIDE scarica il progetto pronto da importare in STM32CubeIDE (File › Import › Existing Projects). ⬆ Sulla scheda… carica sulla Nucleo vera il .elf compilato da CubeIDE.' },
+  { el: ['#btn-classi'], cassetto: true, t: 'Classi, condividi ed esercizi', p: '🎓 Classi: entra con il codice del prof e consegna gli esercizi. Con un progetto aperto ci sono anche 🔗 Condividi (un link con una copia) e 📝 Esercizio.' },
+  { el: ['#btn-run'], t: 'Avvia', p: 'Compila e accende la scheda virtuale: LED e display della breadboard si accendono con le correnti vere, i pulsanti si premono con il mouse. Pausa, Stop, Reset e velocità sono accanto.' },
+  { el: ['#btn-debug'], t: 'Debug passo passo', p: 'Si ferma sulla prima riga di main(): breakpoint con un clic sul numero di riga, F10 passo, F11 entra, ⇧F11 esci; variabili, registri e stack nella scheda Variabili.' },
+  { el: ['#pannello .tab[data-tab="scope"]'], t: 'Segnali, seriale, registro', p: 'Nel pannello in basso: Segnali (analizzatore logico, anche I2C/SPI), Seriale (anche 🔌 la scheda vera via USB), Registro con gli avvisi del laboratorio, Pin.' },
+  { el: ['#btn-bug'], t: 'Segnala', p: 'Qualcosa non va? 🐞 Segnala manda la descrizione (e, se vuoi, il progetto) a chi cura il sito.' },
+  { el: ['#btn-help'], t: 'Guida', p: '? apre la guida completa, con la ricerca: come si fa ogni cosa, le scorciatoie e cosa il simulatore non può fare. Da lì puoi rifare questo giro.' },
 ];
 // col dito (telefono, tablet) gli stessi passi spiegati per il tocco
 const PASSI_TOCCO = [
-  { el: '#btn-componente', elTablet: '#palette', t: '1. Metti un componente', p: 'Tocca ＋ Componente (sul tablet la colonna a sinistra), scegli un componente e tocca la breadboard dove posarlo. ↻ nella barretta in basso lo ruota prima di posarlo.' },
-  { el: '#bb-svg', t: '2. Fai un filo, muovi la vista', p: 'Tocca un foro o un pin della Nucleo, poi tocca l\'arrivo: il filo si fa da solo. Due dita: pizzica per lo zoom e trascina per spostarti. Tieni premuto un componente per ruotarlo, copiarlo o eliminarlo.' },
-  { el: '#btn-cassetto', t: '3. Carica il codice', p: 'Nel menu ☰ apri o crea un progetto (🗜 Zip del progetto CubeIDE, oppure ＋ Nuovo). Il codice è nella linguetta Codice in basso: trascinala in su.' },
-  { el: '#btn-run', t: '4. Avvia', p: 'Compila e fa partire la scheda virtuale: LED e display della breadboard si accendono, i pulsanti si tengono premuti col dito. Reset, Debug e velocità sono nel menu ⋯.' },
-  { el: '#pannello .tab[data-tab="scope"]', t: '5. Guarda i segnali', p: 'Nel foglio in basso: Segnali (analizzatore logico), Seriale, Registro con gli avvisi del laboratorio, Pin.' },
+  { el: ['#btn-componente', '#palette'], t: 'Componenti', p: 'Tocca ＋ Componente (sul tablet la colonna a sinistra): 10 gruppi e la ricerca. Scegli un componente e tocca la breadboard; ↻ nella barretta in basso lo ruota.' },
+  { el: ['#bb-preset'], t: 'Preset del banco', p: '▦ Preset: breadboard già collegata a 3V3/5V e GND, tre breadboard unite… o il tuo banco salvato come preset.' },
+  { el: ['#bb-svg'], t: 'Fili e vista', p: 'Tocca un foro o un pin della Nucleo, poi l\'arrivo: il filo si fa da solo. Due dita: zoom e spostamento. Tieni premuto un componente per ruotarlo, copiarlo o eliminarlo.' },
+  { el: ['#sel-esempio'], cassetto: true, t: 'Progetti ed esempi', p: 'Nel menu ☰: ＋ Nuovo, ＋ Da esempio… (15 progetti pronti con il circuito montato), 🗜 Zip del progetto CubeIDE, 🎓 Classi.' },
+  { el: ['#btn-run'], t: 'Avvia', p: 'Compila e fa partire la scheda virtuale. Reset, Debug e velocità sono nel menu ⋯.' },
+  { el: ['#pannello .tab[data-tab="scope"]'], t: 'Segnali e seriale', p: 'Nel foglio in basso (trascinalo in su): Codice, Seriale, Segnali, Registro, Pin.' },
+  { el: ['#btn-help', '#btn-altro'], t: 'Guida', p: '? apre la guida completa con la ricerca; da lì puoi rifare questo giro.' },
 ];
 const passi = () => document.body.classList.contains('tocco') || matchMedia('(pointer: coarse)').matches ? PASSI_TOCCO : PASSI;
-let luce = null, card = null, passo = 0;
-function chiudiTour() { luce?.remove(); card?.remove(); luce = card = null; ls.set('sv-tour', 'fatto'); if (typeof S === 'undefined' || !S.selId) cassettoAperto(true); }
+const visibile = e => e && e.offsetParent !== null && e.getClientRects().length > 0;
+let luce = null, card = null, passo = 0, attesa = null;
+function chiudiTour() { clearTimeout(attesa); luce?.remove(); card?.remove(); luce = card = null; ls.set('sv-tour', VERSIONE_GIRO); cassettoAperto(typeof S === 'undefined' || !S.selId); }
 function mostra(i) {
   passo = i;
   const P_ = passi(), s = P_[i];
-  let t = document.querySelector(s.el);
-  if ((!t || !t.offsetParent) && s.elTablet) t = document.querySelector(s.elTablet);
+  const cambia = !!s.cassetto !== document.body.classList.contains('cassetto-aperto');
+  cassettoAperto(!!s.cassetto);
   if (!luce) { luce = document.createElement('div'); luce.className = 'tour-luce'; document.body.append(luce); }
   if (!card) { card = document.createElement('div'); card.className = 'tour-card'; card.setAttribute('role', 'dialog'); document.body.append(card); }
-  const r = t ? t.getBoundingClientRect() : { left: innerWidth / 2 - 40, top: innerHeight / 2 - 40, width: 80, height: 80 };
-  Object.assign(luce.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', width: r.width + 8 + 'px', height: r.height + 8 + 'px' });
   card.replaceChildren();
-  const h = document.createElement('h3'); h.textContent = s.t;
+  const h = document.createElement('h3'); h.textContent = `${i + 1}. ${s.t}`;
   const p = document.createElement('p'); p.textContent = s.p;
   const bar = document.createElement('div'); bar.className = 'right';
   const n = document.createElement('span'); n.className = 'passo muted small'; n.textContent = `${i + 1} di ${P_.length}`;
@@ -152,6 +162,19 @@ function mostra(i) {
   if (i > 0) bar.append(b('Indietro', 'small', () => mostra(i - 1)));
   bar.append(b(i < P_.length - 1 ? 'Avanti' : 'Fine', 'primary small', () => i < P_.length - 1 ? mostra(i + 1) : chiudiTour()));
   card.append(h, p, bar);
+  // il cassetto scorre: si misura quando è fermo
+  clearTimeout(attesa);
+  if (cambia) { card.style.visibility = luce.style.visibility = 'hidden'; attesa = setTimeout(() => posiziona(s), 300); }
+  else posiziona(s);
+}
+function posiziona(s) {
+  if (!card) return;
+  card.style.visibility = luce.style.visibility = '';
+  const t = s.el.map(x => document.querySelector(x)).find(visibile) || null;
+  card.dataset.el = t ? s.el.find(x => document.querySelector(x) === t) : '';
+  if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest' });
+  const r = t ? t.getBoundingClientRect() : { left: innerWidth / 2 - 40, top: innerHeight / 2 - 40, width: 80, height: 80, right: innerWidth / 2 + 40, bottom: innerHeight / 2 + 40 };
+  Object.assign(luce.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', width: r.width + 8 + 'px', height: r.height + 8 + 'px' });
   // la scheda accanto all'elemento, dentro lo schermo
   const cw = card.offsetWidth, ch = card.offsetHeight;
   let x = r.right + 14, y = r.top;
@@ -195,4 +218,9 @@ document.addEventListener('keydown', e => {
 });
 
 window.SVlayout = { tour, cassettoAperto, pannelloChiuso, impostaH, vista, foglio };
-if (ls.get('sv-tour') !== 'fatto' && !document.body.classList.contains('anteprima')) setTimeout(tour, 1200);
+// primo avvio: si aspetta che il sito sia pronto e che non ci sia una finestra aperta (nome, accesso): sotto una finestra
+// il giro non si vedrebbe e non si potrebbe cliccare
+if (ls.get('sv-tour') !== VERSIONE_GIRO && !document.body.classList.contains('anteprima')) {
+  const prova = () => { if (card || ls.get('sv-tour') === VERSIONE_GIRO) return; if (typeof S === 'undefined' || document.querySelector('dialog[open]')) { setTimeout(prova, 500); return; } setTimeout(() => { if (!card && !document.querySelector('dialog[open]')) tour(); else prova(); }, 900); };
+  setTimeout(prova, 1200);
+}

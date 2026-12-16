@@ -124,6 +124,7 @@ export const TIPI = {
   motor: { nome: 'Motore DC', pref: 'M' },
   // dispositivi I2C/SPI e sensori (fase 3, punto L): la parte logica la simula sim/sim_bus.c, qui solo piedini e opzioni
   lcd16x2: { nome: 'Display LCD 16x2 I2C (PCF8574)', pref: 'LCD' },
+  lcdpar: { nome: 'Display LCD 16x2 parallelo (HD44780, 4 bit)', pref: 'LCD' },
   oled: { nome: 'Display OLED 128x64 I2C (SSD1306)', pref: 'OLED' },
   oledspi: { nome: 'Display OLED 128x64 SPI (SSD1306)', pref: 'OLED' },
   lm75: { nome: 'Sensore di temperatura LM75 (I2C)', pref: 'U' },
@@ -157,6 +158,7 @@ export const OPZIONI = {
   servo: [],
   motor: [],
   lcd16x2: [['addr', 0x27, [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F]], ['pullup', 1, [0, 1]]],
+  lcdpar: [],
   oled: [['addr', 0x3C, [0x3C, 0x3D]], ['pullup', 1, [0, 1]]],
   oledspi: [],
   lm75: [['addr', 0x48, [0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]], ['pullup', 0, [0, 1]], ['t', 25, -55, 125]],
@@ -196,6 +198,8 @@ export function piedini(c) {
     case 'encoder': return [['CLK', 0, 0], ['DT', 1, 0], ['SW', 2, 0], ['+', 3, 0], ['GND', 4, 0]];
     case 'servo': return [['GND', 0, 0], ['+', 1, 0], ['S', 2, 0]];
     case 'lcd16x2': return [['GND', 0, 0], ['VCC', 0, 1], ['SDA', 0, 2], ['SCL', 0, 3]];     // piedini del modulo, sul lato sinistro
+    // i 16 piedini del modulo come sul display vero (1 VSS … 16 K), in fila sul bordo in alto
+    case 'lcdpar': return ['VSS', 'VDD', 'V0', 'RS', 'RW', 'E', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'A', 'K'].map((n, i) => [n, i, 0]);
     case 'oled': return [['GND', 0, 0], ['VCC', 1, 0], ['SCL', 2, 0], ['SDA', 3, 0]];
     case 'oledspi': return [['GND', 0, 0], ['VCC', 1, 0], ['D0', 2, 0], ['D1', 3, 0], ['RES', 4, 0], ['DC', 5, 0], ['CS', 6, 0]];
     case 'lm75': return [['VCC', 0, 0], ['GND', 1, 0], ['SDA', 2, 0], ['SCL', 3, 0]];
@@ -405,6 +409,8 @@ export function elementi(net) {
         if (c.type === 'hcsr04') add({ k: 'R', n: [N('Echo'), gnd], r: 100 });
         break;
       }
+      // LCD parallelo: solo l'assorbimento (circa 2 mA a 5 V, senza luce); RS, RW, E e D0–D7 sono ingressi del display
+      case 'lcdpar': add({ k: 'R', n: [N('VDD'), N('VSS')], r: 2500 }); break;
       case 'buzzer': add({ k: 'R', n: [N('+'), N('-')], r: 120, buzz: true }); break;
       case 'motor': add({ k: 'R', n: [N('1'), N('2')], r: 15, motor: true }); break;
       case 'npn': case 'pnp': add({ k: 'Q', n: [N('E'), N('B'), N('C')], s: c.type === 'npn' ? 1 : -1, beta: o.beta }); break;

@@ -39,7 +39,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0a0a0b; --panel: #131416; --panel-2: #1a1b1e; --text: #ecebe8; --muted: #a29f98; --border: #2a2b2f;
-    --accent: #38c6e0; --accent-soft: #0e2a30; --on-accent: #06131c; --ok: #46c079; --ok-soft: #10261a; --on-ok: #06180d;
+    --accent: #22e1ff; --accent-soft: #0a4250; --on-accent: #031317; --ok: #46c079; --ok-soft: #10261a; --on-ok: #06180d;
     --warn: #e3ac45; --warn-soft: #2a2010; --err: #f26b6b; --err-soft: #2c1414;
     --beige: #211e19; --beige-2: #2a261f; --beige-testo: #d9c9a8;
     --banco: #101112; --banco-punto: #26272a; --hover: #1f2023;
@@ -50,7 +50,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #0a0a0b; --panel: #131416; --panel-2: #1a1b1e; --text: #ecebe8; --muted: #a29f98; --border: #2a2b2f;
-  --accent: #38c6e0; --accent-soft: #0e2a30; --on-accent: #06131c; --ok: #46c079; --ok-soft: #10261a; --on-ok: #06180d;
+  --accent: #22e1ff; --accent-soft: #0a4250; --on-accent: #031317; --ok: #46c079; --ok-soft: #10261a; --on-ok: #06180d;
   --warn: #e3ac45; --warn-soft: #2a2010; --err: #f26b6b; --err-soft: #2c1414;
   --beige: #211e19; --beige-2: #2a261f; --beige-testo: #d9c9a8;
   --banco: #101112; --banco-punto: #26272a; --hover: #1f2023;
@@ -660,3 +660,11 @@ mark.guida-trovato { background: color-mix(in srgb, var(--accent) 28%, transpare
   .guida-testo { padding: 4px 14px 18px; }
   dialog.guida { height: calc(100vh - 16px); width: calc(100vw - 16px); }
 }
+/* fase Q2: nel tema scuro il ciano deve vedersi di più (linguette attive, vista scelta, strumenti accesi, selezioni) */
+:root[data-theme="dark"] .tab.active, :root[data-theme="dark"] .vista-btn.on { color: var(--accent); }
+:root[data-theme="dark"] .tab.active::after { height: 3px; }
+:root[data-theme="dark"] .vista-btn.on { box-shadow: inset 0 2px 0 var(--accent); }
+:root[data-theme="dark"] .bb-strumento button.on, :root[data-theme="dark"] .seg button.on, :root[data-theme="dark"] .files button.on, :root[data-theme="dark"] .edtab.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+:root[data-theme="dark"] .proj.sel { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+:root[data-theme="dark"] .pal-voce.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+:root[data-theme="dark"] select:focus, :root[data-theme="dark"] input:focus { box-shadow: 0 0 0 1px var(--accent); }

@@ -6,8 +6,8 @@
 // si mandano agli ingressi della scheda i livelli letti sui nodi ("I porta pin livello").
 // Usa S, $, esc, cmd, addLog, pinInfo, parseKey, ADC_PIN di app.js, SEG_SHAPE/SEG_DIGIT/buzzSet di devices.js,
 // SV di local-server.js. Il circuito si salva nel progetto come file ".breadboard.json".
-import * as K from './circuito.js?v=2026-12-01a';
-import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello } from './bus.js?v=2026-12-01a';
+import * as K from './circuito.js?v=20261216-1637';
+import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello } from './bus.js?v=20261216-1637';
 
 const P = 10;                       // pixel SVG per passo (0,1")
 const NS = 'http://www.w3.org/2000/svg';
@@ -1558,7 +1558,7 @@ const CATEGORIE = [
   ['Componenti di base', ['res', 'pot', 'cap', 'jumper']],
   ['Breadboard e binari', ['bb830', 'bb400', 'binari']],
   ['LED e diodi', ['led', 'diode']],
-  ['Display', ['seg7', 'seg7x3', 'lcd16x2', 'oled', 'oledspi']],
+  ['Display', ['seg7', 'seg7x3', 'lcd16x2', 'lcdpar', 'oled', 'oledspi']],
   ['Transistor', ['npn', 'pnp']],
   ['Pulsanti ed encoder', ['button', 'encoder']],
   ['Motori e buzzer', ['buzzer', 'servo', 'motor']],
@@ -1568,7 +1568,7 @@ const CATEGORIE = [
 ];
 const NOME_CORTO = { bb830: 'Breadboard 830', bb400: 'Breadboard 400', binari: 'Binari + −', res: 'Resistore', pot: 'Potenziometro', cap: 'Condensatore', jumper: 'Ponticello', led: 'LED', seg7: '7 segmenti, 1 cifra', seg7x3: '7 segmenti, 3 cifre',
   diode: 'Diodo', npn: 'NPN BC107', pnp: 'PNP BC212', button: 'Pulsante', encoder: 'Encoder KY-040', buzzer: 'Buzzer', servo: 'Servo SG90', motor: 'Motore DC',
-  lcd16x2: 'LCD 16x2 I2C', oled: 'OLED I2C', oledspi: 'OLED SPI', lm75: 'Temperatura LM75', mpu6050: 'Accelerometro MPU6050', hcsr04: 'Ultrasuoni HC-SR04', eeprom: 'EEPROM 24C02', eeprom256: 'EEPROM 24LC256', dmm: 'Multimetro', scope: 'Oscilloscopio', gen: 'Generatore di funzioni', psu: 'Alimentatore' };
+  lcd16x2: 'LCD 16x2 I2C', lcdpar: 'LCD 16x2 parallelo', oled: 'OLED I2C', oledspi: 'OLED SPI', lm75: 'Temperatura LM75', mpu6050: 'Accelerometro MPU6050', hcsr04: 'Ultrasuoni HC-SR04', eeprom: 'EEPROM 24C02', eeprom256: 'EEPROM 24LC256', dmm: 'Multimetro', scope: 'Oscilloscopio', gen: 'Generatore di funzioni', psu: 'Alimentatore' };
 function iconaComp(tipo) {
   const c = { id: 'ico', type: tipo, x: 0, y: 0, rot: 0, opt: Object.fromEntries(K.OPZIONI[tipo].map(([k, v]) => [k, v])) };
   return `<svg viewBox="0 0 10 10" data-icona="${tipo}"><g>${compSVG(c)}</g></svg>`;
@@ -1645,7 +1645,7 @@ function monta() {
       <div class="bb-strumento">${b('bb-zin', 'piu', 'Zoom avanti (rotella)')}${b('bb-zout', 'meno', 'Zoom indietro (rotella)')}${b('bb-adatta', 'adatta', 'Adatta alla finestra (F)')}</div>
       <span id="bb-colori" class="bb-colori" title="Colore del filo selezionato"></span>
       <button id="bb-preset" type="button" class="bb-preset" title="Preset del banco: parti da una breadboard già alimentata, da tre breadboard unite… o salva il banco attuale come preset tuo">▦ Preset</button>
-      <select id="bb-esempio" title="Circuiti pronti"><option value="">Esempi…</option><option value="15k">Cronometro 3 cifre (Prog_3digit, R11 = 15k come montato)</option><option value="1k5">Cronometro 3 cifre (R11 = 1,5k corretto)</option></select>
+      <select id="bb-esempio" title="Circuiti pronti: cambiano solo il banco (per codice e circuito insieme usa ＋ Da esempio… nel menu ☰)"><option value="">Esempi…</option><optgroup label="Cronometro di laboratorio"><option value="15k">Cronometro 3 cifre (Prog_3digit, R11 = 15k come montato)</option><option value="1k5">Cronometro 3 cifre (R11 = 1,5k corretto)</option></optgroup><optgroup label="Circuiti degli esempi" id="bb-esempi-circ"></optgroup></select>
       <span class="tabs-sp"></span>
       <div class="bb-strumento">${b('bb-png', 'png', 'Scarica l\'immagine del montaggio (per le relazioni)', 'PNG')}${b('bb-svuota', 'elimina', 'Togli tutto', 'Svuota')}</div>
       <div class="bb-strumento">${b('bb-aiuto-btn', 'aiuto', 'Scorciatoie e guida (?)')}${b('bb-grande', 'grande', 'Banco a tutto schermo')}</div>
@@ -1697,12 +1697,22 @@ function monta() {
   btn('#bb-aiuto-btn', () => $('#bb-aiuto').showModal());
   btn('#bb-rivedi-tour', () => { $('#bb-aiuto').close(); if (window.SVlayout) SVlayout.tour(); });
   btn('#bb-grande', () => { $('#pane-breadboard').classList.toggle('bb-grande'); setTimeout(adatta, 30); });
-  $('#bb-esempio').addEventListener('change', e => {
+  // i circuiti degli esempi del menu «＋ Da esempio…» (public/esempi): qui solo il circuito, sul banco del progetto aperto
+  fetch('esempi/elenco.json?v=20261216-1637').then(r => r.json()).then(el => {
+    const g = $('#bb-esempi-circ');
+    for (const x of el) { const o = document.createElement('option'); o.value = 'es:' + x.id; o.textContent = x.nome; o.title = x.descr; g.append(o); }
+  }).catch(() => {});
+  $('#bb-esempio').addEventListener('change', async e => {
     const v = e.target.value; e.target.value = '';
     if (!v) return;
+    let x;
+    if (v.startsWith('es:')) {
+      try { const j = await (await fetch(`esempi/${encodeURIComponent(v.slice(3))}.json?v=20261216-1637`)).json(); x = K.pulisciBreadboard(JSON.parse(j.files['.breadboard.json'])); }
+      catch { alert('Non riesco a leggere il circuito dell\'esempio (sei offline?).'); return; }
+    } else x = K.esempioCronometro(v === '1k5' ? 1500 : 15000);
     if (K.haCircuito(B.bb) && !confirm('Sostituisco il circuito della breadboard con l\'esempio? (Puoi tornare indietro con Annulla.)')) return;
-    modifica(bb => { const x = K.esempioCronometro(v === '1k5' ? 1500 : 15000); bb.comps = x.comps; bb.wires = x.wires; });
-    B.sel.clear(); disegnaSelezione();
+    modifica(bb => { bb.comps = x.comps; bb.wires = x.wires; });
+    B.sel.clear(); disegnaSelezione(); adatta();
   });
   btn('#bb-svuota', () => { if (K.haCircuito(B.bb) && confirm('Tolgo tutti i componenti e i fili? (Le breadboard restano. Puoi tornare indietro con Annulla.)')) { modifica(bb => { bb.comps = bb.comps.filter(K.tavola); bb.wires = []; }); B.sel.clear(); disegnaSelezione(); } });
   $('#bb-colori').innerHTML = K.COLORI_FILO.map(c => `<button class="bbcol" data-col="${c}" style="background:${c}" title="Colore del filo selezionato"></button>`).join('');

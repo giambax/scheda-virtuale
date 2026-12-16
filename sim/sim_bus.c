@@ -14,6 +14,8 @@
  *   M  accelerometro/giroscopio MPU6050
  *   E  EEPROM 24C02 (256 byte, pagine da 8)      F  EEPROM 24LC256 (32 KB, pagine da 64, indirizzo a 2 byte)
  *   H  sensore a ultrasuoni HC-SR04 (GPIO: Trig ed Echo, l'eco arriva al µs)
+ *   P  LCD 16x2 HD44780 parallelo, modo 4 bit, pilotato dai GPIO (E, RS, RW facoltativo, D4–D7): a ogni fronte di
+ *      discesa di E (visto da bus_gpio, cioè a ogni HAL_GPIO_WritePin/TogglePin) legge RS e D4–D7 dai pin in uscita
  *
  * Verso la pagina:
  *   "O I bus t0_us bit_us scl sda pezzi…"   una transazione I2C per l'analizzatore (S, R, P, hhA, hhN)
@@ -185,7 +187,8 @@ typedef struct {
   /* grandezze dalla pagina */
   double temp, dist, roll, pitch, groll, gpitch, tang;
   /* HC-SR04 */
-  int trig_old; double trig_up, e_up, e_down; int e_lv;
+  int trig_old; double trig_up, e_up, e_down; int e_lv;     /* trig_old: livello precedente di Trig (HC-SR04) o di E (LCD parallelo) */
+  int dp[4];                                                /* LCD parallelo: pin di D4–D7 (E = scl, RS = sda, RW = cs) */
 } busdev_t;
 static busdev_t bdev[NBUS];
 
@@ -198,7 +201,7 @@ static int pin_out_level(int pk)           /* livello che il micro mette su un p
   return (int)((g->ODR >> b) & 1u);
 }
 
-/* ---- LCD 16x2: HD44780 in modalità 4 bit dietro al PCF8574 ---- */
+/* ---- LCD 16x2: HD44780 in modalità 4 bit, dietro al PCF8574 (I2C, 'L') o sui GPIO (parallelo, 'P') ---- */
 static void lcd_reset(busdev_t *d)
 {
   memset(d->ddram, ' ', sizeof d->ddram);
@@ -235,6 +238,15 @@ static void lcd_data(busdev_t *d, uint8_t c, double t)
   }
   d->dirty = 1;
 }
+/* l'HD44780 ha letto una metà di byte (D4–D7) con E che scende: in modo 8 bit (all'accensione) basta un impulso per comando */
+static void lcd_nibble(busdev_t *d, uint8_t nib, uint8_t rs, double t)
+{
+  if (d->mode8) { if (!rs) lcd_istr(d, (uint8_t)(nib << 4), t); return; }
+  if (!d->half) { d->nib = nib; d->half = 1; return; }
+  d->half = 0;
+  uint8_t c = (uint8_t)((d->nib << 4) | nib);
+  if (rs) lcd_data(d, c, t); else lcd_istr(d, c, t);
+}
 /* il PCF8574 riceve un byte: se EN passa da 1 a 0 l'HD44780 legge D4–D7 */
 static void lcd_port(busdev_t *d, uint8_t v, double t)
 {
@@ -243,12 +255,25 @@ static void lcd_port(busdev_t *d, uint8_t v, double t)
   if (((old ^ v) & 0x08)) d->dirty = 1;                 /* retroilluminazione */
   if (!((old & 0x04) && !(v & 0x04))) return;
   if (v & 0x02) return;                                  /* RW = 1: lettura (busy flag), niente da scrivere */
-  uint8_t nib = old >> 4, rs = old & 1;
-  if (d->mode8) { if (!rs) lcd_istr(d, (uint8_t)(nib << 4), t); return; }
-  if (!d->half) { d->nib = nib; d->half = 1; return; }
-  d->half = 0;
-  uint8_t c = (uint8_t)((d->nib << 4) | nib);
-  if (rs) lcd_data(d, c, t); else lcd_istr(d, c, t);
+  lcd_nibble(d, old >> 4, old & 1, t);
+}
+/* LCD parallelo: E è appena sceso. RS e D4–D7 sono i livelli che il micro ha messo sui pin (-1 = non è un'uscita: letto come 0) */
+static void lcdp_gpio(busdev_t *d)
+{
+  int e = pin_out_level(d->scl);
+  if (e < 0) e = 0;
+  if (e == d->trig_old) return;
+  d->trig_old = e;
+  if (e || !d->ok || d->dc == 1) return;                 /* E sale: niente; display spento o RW fisso a 1 (solo lettura) */
+  if (d->cs >= 0 && pin_out_level(d->cs) == 1) return;   /* RW = 1: lettura (busy flag), niente da scrivere */
+  int rs = pin_out_level(d->sda), n[4];
+  for (int k = 0; k < 4; k++) n[k] = d->dp[k] < 0 ? 0 : pin_out_level(d->dp[k]);
+  if (rs < 0 || n[0] < 0 || n[1] < 0 || n[2] < 0 || n[3] < 0) {
+    WARN_ONCE(106, "LCD parallelo: RS e D4–D7 devono essere uscite (GPIO_MODE_OUTPUT_PP, con il clock della porta abilitato) quando E scende: i pin che non lo sono sono letti come 0.");
+    for (int k = 0; k < 4; k++) if (n[k] < 0) n[k] = 0;
+    if (rs < 0) rs = 0;
+  }
+  lcd_nibble(d, (uint8_t)(n[0] | n[1] << 1 | n[2] << 2 | n[3] << 3), (uint8_t)rs, dev_now());
 }
 
 /* ---- OLED SSD1306 ---- */
@@ -330,7 +355,7 @@ static void lm75_temp(busdev_t *d)
 static void bus_dev_reset(busdev_t *d)
 {
   d->sel = 0; d->ptr = 0; d->wbusy = 0;
-  if (d->type == 'L') lcd_reset(d);
+  if (d->type == 'L' || d->type == 'P') lcd_reset(d);
   if (d->type == 'O') oled_reset(d);
   if (d->type == 'T') { memset(d->reg, 0, sizeof d->reg); d->reg[4] = 0x4B; d->reg[6] = 0x50; }   /* THYST 75 °C, TOS 80 °C */
   if (d->type == 'M') { memset(d->reg, 0, sizeof d->reg); d->reg[0x75] = 0x68; d->reg[0x6B] = 0x40; }
@@ -524,7 +549,7 @@ static busdev_t *i2c_find(int scl, int sda, int a7)
   busdev_t *f = NULL;
   for (int i = 0; i < NBUS; i++) {
     busdev_t *d = &bdev[i];
-    if (!d->type || d->type == 'H' || d->cs >= 0 || d->scl != scl || d->sda != sda || d->addr != a7) continue;
+    if (!d->type || d->type == 'H' || d->type == 'P' || d->cs >= 0 || d->scl != scl || d->sda != sda || d->addr != a7) continue;
     if (!d->ok) continue;
     if (f) { WARN_ONCE(93, "I2C: due dispositivi con lo stesso indirizzo 0x%02X sullo stesso bus: rispondono insieme e i dati si mescolano. Cambia l'indirizzo (A0–A2) di uno dei due.", a7); return f; }
     f = d;
@@ -533,7 +558,7 @@ static busdev_t *i2c_find(int scl, int sda, int a7)
 }
 static int i2c_pullup(int scl, int sda)
 {
-  for (int i = 0; i < NBUS; i++) if (bdev[i].type && bdev[i].type != 'H' && bdev[i].cs < 0 && bdev[i].scl == scl && bdev[i].sda == sda && bdev[i].pull) return 1;
+  for (int i = 0; i < NBUS; i++) if (bdev[i].type && bdev[i].type != 'H' && bdev[i].type != 'P' && bdev[i].cs < 0 && bdev[i].scl == scl && bdev[i].sda == sda && bdev[i].pull) return 1;
   int ok = 1;
   for (int k = 0; k < 2; k++) {
     int pk = k ? sda : scl;
@@ -885,11 +910,12 @@ static void echo_fine(double t)
     if (!v && d->e_down > 0 && t >= d->e_down) { d->e_down = 0; echo_update_any(); }
   }
 }
-/* scrittura sui pin (HAL_GPIO_WritePin, o a fine ms per ODR/BSRR scritti a mano) */
+/* scrittura sui pin (HAL_GPIO_WritePin, o a fine ms per ODR/BSRR scritti a mano): Trig dell'HC-SR04 ed E dell'LCD parallelo */
 static void bus_gpio(void)
 {
   for (int i = 0; i < NBUS; i++) {
     busdev_t *d = &bdev[i];
+    if (d->type == 'P') { lcdp_gpio(d); continue; }
     if (d->type != 'H' || d->scl < 0) continue;
     int v = pin_out_level(d->scl);
     if (v < 0) v = 0;
@@ -925,12 +951,12 @@ static void bus_step(void)
     busdev_t *d = &bdev[i];
     if (!d->dirty || now - d->sent_t < 33) continue;     /* al massimo ~30 volte al secondo */
     d->dirty = 0; d->sent_t = now;
-    if (d->type == 'L') {
+    if (d->type == 'L' || d->type == 'P') {
       char a[300], c[140];
       static const char H[] = "0123456789abcdef";
       for (int k = 0; k < 128; k++) { a[2 * k] = H[d->ddram[k] >> 4]; a[2 * k + 1] = H[d->ddram[k] & 15]; } a[256] = 0;
       for (int k = 0; k < 64; k++) { c[2 * k] = H[d->cgram[k] >> 4]; c[2 * k + 1] = H[d->cgram[k] & 15]; } c[128] = 0;
-      emit("F %d L %d %d %d %d %d %d %d %s %s", i, d->disp, d->cur, d->blink, (d->port >> 3) & 1, d->shift, d->ac, d->lines, a, c);
+      emit("F %d L %d %d %d %d %d %d %d %s %s", i, d->disp, d->cur, d->blink, d->type == 'P' ? d->pull : (d->port >> 3) & 1, d->shift, d->ac, d->lines, a, c);
     } else if (d->type == 'O') {
       char pre[96];
       snprintf(pre, sizeof pre, "F %d O %d %d %d %d %d %d %d %d", i, d->on, d->inv, d->contrast, d->segremap, d->comrev, d->start, d->pump, d->allon);
@@ -942,6 +968,7 @@ static void bus_step(void)
 /* righe "E …" dalla pagina:
  *   E -                                         toglie tutti i dispositivi
  *   E i tipo addr scl sda cs dc rst pull ok     dispositivo i (pin = porta·16+n o -1)
+ *   E i P 0 E RS RW rw1 -1 luce ok D4 D5 D6 D7  LCD parallelo (RW = pin del micro o -1 se a massa; rw1 = 1 se RW è fisso a 1; luce = retroilluminazione)
  *   E i v t|d|a valore [valore]                 temperatura (°C), distanza (mm), inclinazione (roll pitch, gradi)
  *   E i m ind hex                               contenuto iniziale di una EEPROM */
 static void bus_cmd(char *line)
@@ -983,17 +1010,18 @@ static void bus_cmd(char *line)
     return;
   }
   char ty = *p++;
-  long v[8];
-  for (int k = 0; k < 8; k++) v[k] = strtol(p, &p, 10);
+  long v[12] = {0};
+  for (int k = 0; k < 12; k++) v[k] = strtol(p, &p, 10);
   uint8_t *mem = d->mem;
   double temp = d->temp, dist = d->dist;
   memset(d, 0, sizeof *d);
   d->temp = temp; d->dist = dist;
-  if (!strchr("LOTMEFH", ty)) { free(mem); return; }
+  if (!strchr("LOTMEFHP", ty)) { free(mem); return; }
   d->type = ty; d->addr = (int)(v[0] & 0x7F);
   int *pins[5] = {&d->scl, &d->sda, &d->cs, &d->dc, &d->rst};
   for (int k = 0; k < 5; k++) *pins[k] = v[1 + k] >= 0 && v[1 + k] < 128 ? (int)v[1 + k] : -1;
   d->pull = v[6] != 0; d->ok = v[7] != 0;
+  for (int k = 0; k < 4; k++) d->dp[k] = v[8 + k] >= 0 && v[8 + k] < 128 ? (int)v[8 + k] : -1;
   if (ty == 'E' || ty == 'F') {
     d->msize = ty == 'E' ? 256 : 32768; d->mpage = ty == 'E' ? 8 : 64; d->abytes = ty == 'E' ? 1 : 2;
     d->mem = mem ? realloc(mem, (size_t)d->msize) : malloc((size_t)d->msize);
@@ -1004,7 +1032,7 @@ static void bus_cmd(char *line)
   bus_dev_reset(d);
   memset(bus_in_mask, 0, sizeof bus_in_mask);
   bus_h = 0;
-  for (int k = 0; k < NBUS; k++) bus_h |= bdev[k].type == 'H';
+  for (int k = 0; k < NBUS; k++) bus_h |= bdev[k].type == 'H' || bdev[k].type == 'P';
   for (int k = 0; k < NBUS; k++) if (bdev[k].type == 'H' && bdev[k].sda >= 0) bus_in_mask[bdev[k].sda >> 4] |= (uint16_t)(1u << (bdev[k].sda & 15));
   d->trig_old = pin_out_level(d->scl) > 0;
 }

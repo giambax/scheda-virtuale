@@ -763,7 +763,7 @@ static void devs_parse(const char *line)
   pthread_mutex_unlock(&devs_mx);
 }
 
-static int bus_h;                        /* c'è un HC-SR04 (sim_bus.c) */
+static int bus_h;                        /* c'è un dispositivo sui GPIO: HC-SR04 o LCD parallelo (sim_bus.c) */
 static void bus_gpio(void);
 void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init)
 {

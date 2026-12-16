@@ -3,19 +3,19 @@
 // ascoltano /api/events. Qui fetch ed EventSource vengono intercettati e la
 // stessa API è fatta con IndexedDB (progetti per nome utente), un worker che
 // compila (clang in WebAssembly) e un worker che esegue la scheda.
-import { autoDevices, cleanDevices, makeDevice, deviceSimLines, pinPP, DEV_TYPES } from './devlogic.js?v=2026-12-01a';
-import { makeInput, writeInput } from './sim-runtime.js?v=2026-12-01a';
-import { readIoc, pinsFromMainH, mcuDefine } from './build.js?v=2026-12-01a';
+import { autoDevices, cleanDevices, makeDevice, deviceSimLines, pinPP, DEV_TYPES } from './devlogic.js?v=20261216-1637';
+import { makeInput, writeInput } from './sim-runtime.js?v=20261216-1637';
+import { readIoc, pinsFromMainH, mcuDefine } from './build.js?v=20261216-1637';
 import { unzipSync, zipSync } from '../vendor/fflate/esm/browser.js';
 
 const dec = new TextDecoder();
 
-import * as CFG from './config.js?v=2026-12-01a';
-import { supabaseRemote, fintoRemote, leggiCorto } from './remote.js?v=2026-12-01a';
-import { sincronizza } from './sync.js?v=2026-12-01a';
-import { leggiLink, esercizioPulito } from './link.js?v=2026-12-01a';
-import { pulisciBreadboard, daSalvare } from './circuito.js?v=2026-12-01a';
-import { progettoCubeIDE } from './cubeide.js?v=2026-12-01a';
+import * as CFG from './config.js?v=20261216-1637';
+import { supabaseRemote, fintoRemote, leggiCorto } from './remote.js?v=20261216-1637';
+import { sincronizza } from './sync.js?v=20261216-1637';
+import { leggiLink, esercizioPulito } from './link.js?v=20261216-1637';
+import { pulisciBreadboard, daSalvare } from './circuito.js?v=20261216-1637';
+import { progettoCubeIDE } from './cubeide.js?v=20261216-1637';
 
 // ------------------------------------------------------------------
 // Utente e progetti in IndexedDB.
@@ -371,7 +371,7 @@ function absorb(line) {
 
 // ------------------------------------------------------------------
 // Compilatore (worker che resta vivo: il clang da ~100 MB si carica una volta sola)
-const compiler = new Worker(new URL('./compiler-worker.js?v=2026-12-01a', import.meta.url), { type: 'module' });
+const compiler = new Worker(new URL('./compiler-worker.js?v=20261216-1637', import.meta.url), { type: 'module' });
 let compSeq = 0;
 const compPending = new Map();
 let compReady = false;
@@ -423,7 +423,7 @@ function startSim(wasm) {
   state.startedAt = Date.now();
   state.paused = false;
   const sab = makeInput();
-  const worker = new Worker(new URL('./sim-worker.js?v=2026-12-01a', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./sim-worker.js?v=20261216-1637', import.meta.url), { type: 'module' });
   const s = { worker, sab };
   sim = s;
   let buf = '', batch = [], flushT = null;
@@ -746,7 +746,7 @@ window.SV = {
   // progetto nuovo dal modello Nucleo-F401RE (modello/nucleo-f401re.json)
   // esempio: id di public/esempi (progetto pronto con il circuito della breadboard)
   async newProject(nome, esempio) {
-    const m = await (await fetch(esempio ? `esempi/${encodeURIComponent(esempio)}.json?v=2026-12-01a` : 'modello/nucleo-f401re.json?v=2026-12-01a')).json();
+    const m = await (await fetch(esempio ? `esempi/${encodeURIComponent(esempio)}.json?v=20261216-1637` : 'modello/nucleo-f401re.json?v=20261216-1637')).json();
     nome = await freeName(nome || m.nome);
     const enc = new TextEncoder(), files = {};
     for (const [k, v] of Object.entries(m.files)) {
@@ -900,7 +900,7 @@ if (ANTEPRIMA) await preparaAnteprima();
 else if (ACCOUNT) {
   // account online: accesso/iscrizione prima di tutto il resto (auth.js)
   remote = CFG.BACKEND === 'finto' ? fintoRemote(CFG) : await supabaseRemote(CFG);
-  const { accedi } = await import('./auth.js?v=2026-12-01a');
+  const { accedi } = await import('./auth.js?v=20261216-1637');
   account = await accedi(remote);
   if (account && account.ospite) {
     // localStorage dell'ospite: solo in memoria (temi, schede, guida… non restano nel browser)
@@ -927,24 +927,24 @@ else if (ACCOUNT) {
 }
 const salvato = ANTEPRIMA ? null : await salvaDaAnteprima();
 const portati = ACCOUNT ? await portaDaOspite() : [];
-for (const s of ['term-seriale.js?v=2026-12-01a', 'devices.js?v=2026-12-01a', 'nucleo.js?v=2026-12-01a', 'app.js?v=2026-12-01a', 'analizzatore.js?v=2026-12-01a', 'web-ui.js?v=2026-12-01a']) await loadScript(s);
-await import('./editor.js?v=2026-12-01a');
-await import('./scheda-vera.js?v=2026-12-01a');
-await import('./preset.js?v=2026-12-01a');
-await import('./guida.js?v=2026-12-01a');
-await import('./classi.js?v=2026-12-01a');
-await import('./condividi.js?v=2026-12-01a');
-await import('./debug.js?v=2026-12-01a');
-await import('./breadboard.js?v=2026-12-01a');
-await import('./segnala.js?v=2026-12-01a');
-await import('./schema.js?v=2026-12-01a');
-await import('./layout.js?v=2026-12-01a');
-await import('./aggiorna.js?v=2026-12-01a');
-await import('./cartella.js?v=2026-12-01a');
-await import('./tocco.js?v=2026-12-01a');
+for (const s of ['term-seriale.js?v=20261216-1637', 'devices.js?v=20261216-1637', 'nucleo.js?v=20261216-1637', 'app.js?v=20261216-1637', 'analizzatore.js?v=20261216-1637', 'web-ui.js?v=20261216-1637']) await loadScript(s);
+await import('./editor.js?v=20261216-1637');
+await import('./scheda-vera.js?v=20261216-1637');
+await import('./preset.js?v=20261216-1637');
+await import('./guida.js?v=20261216-1637');
+await import('./classi.js?v=20261216-1637');
+await import('./condividi.js?v=20261216-1637');
+await import('./debug.js?v=20261216-1637');
+await import('./breadboard.js?v=20261216-1637');
+await import('./segnala.js?v=20261216-1637');
+await import('./schema.js?v=20261216-1637');
+await import('./layout.js?v=20261216-1637');
+await import('./aggiorna.js?v=20261216-1637');
+await import('./cartella.js?v=20261216-1637');
+await import('./tocco.js?v=20261216-1637');
 if (LINK && LINK.errore) alert(LINK.errore);
 if (portati.length) { log('info', `Portati nel tuo account dalla sessione da ospite: ${portati.join(', ')}`); await loadProjects(); await selectProject(portati[0]); }
-if (OSPITE) await import('./ospite.js?v=2026-12-01a');
+if (OSPITE) await import('./ospite.js?v=20261216-1637');
 if (ANTEPRIMA || salvato) {
   await loadProjects();
   await selectProject(ANTEPRIMA ? LINK.nome : salvato);

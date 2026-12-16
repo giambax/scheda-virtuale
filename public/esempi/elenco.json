@@ -6,6 +6,12 @@
   "consegna": "Sulla seconda riga mostra i secondi passati dall'accensione (HAL_GetTick() / 1000) al posto del contatore. Attenzione: dopo il comando 0x01 servono 2 ms."
  },
  {
+  "id": "lcd_par",
+  "nome": "LCD 16x2 parallelo",
+  "descr": "Display LCD 16x2 HD44780 in modo 4 bit pilotato direttamente dai pin: RS = PA10, E = PB5, D4 = PB4, D5 = PB10, D6 = PA8, D7 = PA9 (RW e V0 a massa). Scritta e contatore con tensione di prova.",
+  "consegna": "Cambia il programma perché la seconda riga mostri i secondi passati dall'accensione (HAL_GetTick() / 1000) al posto di n e V. Poi togli HAL_Delay(1) da mandabyte(): il display riesce a stare dietro?"
+ },
+ {
   "id": "oled_i2c",
   "nome": "OLED 128x64 I2C",
   "descr": "Display OLED SSD1306 su I2C1 a 400 kHz: cornice e pallina che rimbalza.",
@@ -50,14 +56,14 @@
  {
   "id": "timer_led",
   "nome": "Timer e interrupt",
-  "descr": "TIM2 genera un interrupt ogni 500 ms (84 MHz / 8400 / 5000) che fa lampeggiare LD2; il while(1) è libero e scrive i secondi sul monitor seriale.",
+  "descr": "TIM2 genera un interrupt ogni 500 ms (84 MHz / 8400 / 5000) che fa lampeggiare LD2 e il LED sulla breadboard (PA10, D2); il while(1) è libero e scrive i secondi sul monitor seriale.",
   "consegna": "Cambia il periodo di TIM2 per far lampeggiare LD2 a 5 Hz senza toccare il codice nel while(1). Quanto vale Period?"
  },
  {
   "id": "seg7_mux",
   "nome": "Display 7 segmenti multiplexato",
-  "descr": "Tre cifre a 7 segmenti multiplexate (segmenti su PC0–PC6 e PC8, cifre su PB0–PB2): TIM2 ogni 2 ms accende una cifra alla volta, il while(1) conta i decimi di secondo. Il display è nei Dispositivi (vista «Scheda e dispositivi»).",
-  "consegna": "Fai partire e fermare il cronometro con il pulsante blu B1 (PC13); tenendolo premuto 2 secondi azzera."
+  "descr": "Display a 3 cifre 5361BS montato sulla breadboard come in laboratorio (segmenti su PC3, PC1, PA4, PA1, PA0, PC2, PC0, PB4 con 330 Ω; cifre su PA8, PA9, PB10 con NPN + PNP sugli anodi): TIM2 ogni 2 ms accende una cifra alla volta, il while(1) conta i decimi di secondo.",
+  "consegna": "Fai partire e fermare il cronometro con il pulsante SW1 sulla breadboard (PB0, premuto = 1); tenendolo premuto 2 secondi azzera."
  },
  {
   "id": "encoder",
@@ -86,7 +92,7 @@
  {
   "id": "stepper",
   "nome": "Motore passo-passo",
-  "descr": "Motore 28BYJ-48 con driver ULN2003 su PA8, PB10, PB4, PB5 (IN1–IN4): mezzi passi, 4096 per giro; il pulsante blu B1 inverte il verso. Il motore è nei Dispositivi (vista «Scheda e dispositivi»).",
+  "descr": "Motore 28BYJ-48 con driver ULN2003 su PA8, PB10, PB4, PB5 (IN1–IN4): mezzi passi, 4096 per giro; il pulsante blu B1 inverte il verso. Breadboard alimentata a 5 V; motore e driver sono nei Dispositivi (vista «Scheda e dispositivi»): sulla breadboard non c'è il modulo ULN2003.",
   "consegna": "Fai fare al motore esattamente mezzo giro, aspetta 1 s e torna indietro; ripeti."
  }
 ]

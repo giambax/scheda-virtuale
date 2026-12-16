@@ -57,6 +57,7 @@ function simbolo(c) {
       const nome = { lcd16x2: 'LCD 16x2', oled: 'SSD1306', lm75: 'LM75', mpu6050: 'MPU6050', eeprom: '24C02', eeprom256: '24LC256' }[c.type];
       return scatola(6, 8, `${nome} 0x${(o.addr || 0).toString(16).toUpperCase()}`, [['SDA', 'SDA'], ['SCL', 'SCL']], [['VCC', 'VCC'], ['GND', 'GND']]);
     }
+    case 'lcdpar': return scatola(6, 14, 'LCD 16x2 parallelo', [['RS', 'RS'], ['RW', 'RW'], ['E', 'E'], ['D4', 'D4'], ['D5', 'D5'], ['D6', 'D6'], ['D7', 'D7']], [['VDD', 'VDD'], ['VSS', 'VSS'], ['V0', 'V0'], ['A', 'A'], ['K', 'K']]);
     case 'oledspi': return scatola(6, 14, 'SSD1306 SPI', [['D0', 'SCK'], ['D1', 'MOSI'], ['CS', 'CS'], ['DC', 'DC'], ['RES', 'RES']], [['VCC', 'VCC'], ['GND', 'GND']]);
     case 'hcsr04': return scatola(6, 8, 'HC-SR04', [['Trig', 'TRIG'], ['Echo', 'ECHO']], [['VCC', 'VCC'], ['GND', 'GND']]);
     case 'seg7': return scatola(6, 18, `${o.anode == 1 ? 'AC' : 'CC'} 5161`, K.SEGS.map(s => [s, s.toUpperCase()]), [['com', o.anode == 1 ? 'COM+' : 'COM−']]);

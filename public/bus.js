@@ -6,11 +6,11 @@
 //  - le EEPROM salvano nel progetto i byte scritti ("F i w ind hex");
 //  - il pannello (doppio clic) dei sensori ha i cursori per cambiare le grandezze mentre il programma gira.
 // Lo usa breadboard.js (import). Niente HTML dai dati: i testi del display vanno in textContent.
-import * as K from './circuito.js?v=2026-12-01a';
+import * as K from './circuito.js?v=20261216-1637';
 
-export const TIPI_BUS = ['lcd16x2', 'oled', 'oledspi', 'lm75', 'mpu6050', 'eeprom', 'eeprom256', 'hcsr04'];
+export const TIPI_BUS = ['lcd16x2', 'lcdpar', 'oled', 'oledspi', 'lm75', 'mpu6050', 'eeprom', 'eeprom256', 'hcsr04'];
 export const SENSORI = ['lm75', 'mpu6050', 'hcsr04', 'eeprom', 'eeprom256'];
-const COD = { lcd16x2: 'L', oled: 'O', oledspi: 'O', lm75: 'T', mpu6050: 'M', eeprom: 'E', eeprom256: 'F', hcsr04: 'H' };
+const COD = { lcd16x2: 'L', lcdpar: 'P', oled: 'O', oledspi: 'O', lm75: 'T', mpu6050: 'M', eeprom: 'E', eeprom256: 'F', hcsr04: 'H' };
 const MAXDEV = 16;
 const pinNum = k => { const m = /^P([A-H])(\d+)$/.exec(k || ''); return m ? (m[1].charCodeAt(0) - 65) * 16 + +m[2] : -1; };
 const hex2 = v => '0x' + v.toString(16).toUpperCase().padStart(2, '0');
@@ -45,20 +45,30 @@ export function configBus(bb, net) {
     if (!TIPI_BUS.includes(c.type) || i >= MAXDEV) continue;
     const pin = nome => { const n = nodoDi(cc, nome); return n < 0 ? -1 : pinNum(net.nodi[n].pins[0]); };
     const alim = nome => { const n = nodoDi(cc, nome); return n < 0 ? [] : net.nodi[n].alim; };
-    const vcc = alim('VCC'), gnd = alim('GND').includes('GND');
+    const par = c.type === 'lcdpar', pVcc = par ? 'VDD' : 'VCC', pGnd = par ? 'VSS' : 'GND';
+    const vcc = alim(pVcc), gnd = alim(pGnd).includes('GND');
     let ok = gnd && (vcc.includes('3V3') || vcc.includes('5V'));
     const nome = `${c.label || c.id} (${K.TIPI[c.type].nome})`;
-    if (!ok) BUS.problemi.push({ cod: 'alim', chiave: c.id, testo: `${nome}: VCC va a 3,3 V o 5 V e GND a massa, se no il dispositivo è spento e non risponde.` });
+    if (!ok) BUS.problemi.push({ cod: 'alim', chiave: c.id, testo: `${nome}: ${pVcc} va a 3,3 V o 5 V e ${pGnd} a massa, se no il dispositivo è spento e non risponde.` });
     if (c.type === 'hcsr04' && ok && !vcc.includes('5V')) { ok = false; BUS.problemi.push({ cod: 'alim', chiave: c.id, testo: `${nome}: l'HC-SR04 vuole 5 V (a 3,3 V non misura). Collega VCC al 5V della Nucleo.` }); }
-    let scl = -1, sda = -1, cs = -1, dc = -1, rst = -1, pull = 0, addr = c.opt.addr || 0;
+    let scl = -1, sda = -1, cs = -1, dc = -1, rst = -1, pull = 0, addr = c.opt.addr || 0, dati = [];
     if (c.type === 'oledspi') { scl = pin('D0'); sda = pin('D1'); cs = pin('CS'); dc = pin('DC'); rst = pin('RES'); if (cs < 0) cs = alim('CS').includes('GND') ? -1 : -2; }
     else if (c.type === 'hcsr04') { scl = pin('Trig'); sda = pin('Echo'); }
+    else if (par) {   // E = scl, RS = sda, RW = cs (-1 a massa), D4–D7 in coda; dc = 1 se RW è fisso a 1; pull = retroilluminazione (A a 3,3/5 V e K a massa)
+      scl = pin('E'); sda = pin('RS'); cs = pin('RW'); dati = ['D4', 'D5', 'D6', 'D7'].map(pin);
+      const rw = alim('RW'), nV0 = nodoDi(cc, 'V0'), v0 = nV0 >= 0 && (net.nodi[nV0].alim.length || net.nodi[nV0].pins.length || net.comps.some(o => o !== cc && o.pins.some(q => q.nodo === nV0)));
+      if (cs < 0 && (rw.includes('3V3') || rw.includes('5V'))) { dc = 1; BUS.problemi.push({ cod: 'bus', chiave: c.id + ':rw', testo: `${nome}: RW è a livello alto: il display è in lettura e non scrive niente. Collega RW a GND.` }); }
+      else if (cs < 0 && !rw.includes('GND')) BUS.problemi.push({ cod: 'bus', chiave: c.id + ':rw', testo: `${nome}: RW non è collegato: per sola scrittura va a GND.` });
+      if (scl < 0 || sda < 0 || dati.some(x => x < 0)) BUS.problemi.push({ cod: 'bus', chiave: c.id, testo: `${nome}: E, RS e D4–D7 vanno ai pin della Nucleo (in modo 4 bit D0–D3 restano liberi).` });
+      if (!v0) BUS.problemi.push({ cod: 'contrasto', chiave: c.id, testo: `${nome}: V0 (contrasto) non è collegato. Sul display vero, senza una tensione su V0, i caratteri non si vedono: va a GND (contrasto massimo) o al cursore di un trimmer.` });
+      pull = alim('A').some(x => x === '3V3' || x === '5V') && alim('K').includes('GND') ? 1 : 0;
+    }
     else {
       scl = pin('SCL'); sda = pin('SDA');
       pull = haPullup(net, nodoDi(cc, 'SCL')) && haPullup(net, nodoDi(cc, 'SDA')) ? 1 : 0;
       if (scl < 0 || sda < 0) BUS.problemi.push({ cod: 'bus', chiave: c.id, testo: `${nome}: SDA e SCL vanno ai pin dell'I2C (es. I2C1: SCL = PB8/D15, SDA = PB9/D14).` });
     }
-    const riga = `E ${i} ${COD[c.type]} ${addr} ${scl} ${sda} ${cs} ${dc} ${rst} ${pull} ${ok ? 1 : 0}`;
+    const riga = `E ${i} ${COD[c.type]} ${addr} ${scl} ${sda} ${cs} ${dc} ${rst} ${pull} ${ok ? 1 : 0}` + (par ? ' ' + dati.join(' ') : '');
     const st = { i, c, riga, lcd: null, oled: null, agg: true, ...(vecchi.get(c.id) && vecchi.get(c.id).riga === riga ? { lcd: vecchi.get(c.id).lcd, oled: vecchi.get(c.id).oled } : {}) };
     BUS.dev.set(c.id, st); BUS.perIndice[i] = c.id;
     righe.push(riga, ...valori(c, i));
@@ -98,14 +108,21 @@ export function onF(line, salvaMem) {
 // Disegno (unità SVG: 10 = un passo da 2,54 mm)
 const lab = (t, x, y, a = 'middle', col = '#e8e8e8', fs = 3.6) => `<text x="${x}" y="${y}" font-size="${fs}" text-anchor="${a}" fill="${col}" font-family="sans-serif">${t}</text>`;
 const pin = (x, y) => `<rect x="${x - 1.6}" y="${y - 1.6}" width="3.2" height="3.2" fill="#c9a227"/>`;
+// vetro del display 16x2 (schermo scuro, fondo verde-giallo, due righe di testo riempite da busFrame); y0 = alto del vetro
+const vetroLCD = (id, y0) => `<rect x="22" y="${y0}" width="276" height="96" rx="3" fill="#0d0d0d"/>` +
+  `<rect data-lcdfondo="${id}" x="30" y="${y0 + 14}" width="260" height="68" rx="2" fill="#4a5a2a"/>` +
+  `<g data-lcd="${id}" font-family="ui-monospace, Menlo, monospace" font-size="26" fill="#13220a"><text x="34" y="${y0 + 42}"></text><text x="34" y="${y0 + 74}"></text></g>`;
 export function busSVG(c) {
   const id = c.id;
   switch (c.type) {
     case 'lcd16x2': {   // modulo 80×36 mm; piedini del PCF8574 a sinistra (verticali)
-      let s = `<rect x="4" y="-12" width="312" height="140" rx="5" fill="#1d6b3a" stroke="#0e3d20"/><rect x="22" y="8" width="276" height="96" rx="3" fill="#0d0d0d"/>`;
-      s += `<rect data-lcdfondo="${id}" x="30" y="22" width="260" height="68" rx="2" fill="#4a5a2a"/>`;
-      s += `<g data-lcd="${id}" font-family="ui-monospace, Menlo, monospace" font-size="26" fill="#13220a"><text x="34" y="50"></text><text x="34" y="82"></text></g>`;
+      let s = `<rect x="4" y="-12" width="312" height="140" rx="5" fill="#1d6b3a" stroke="#0e3d20"/>` + vetroLCD(id, 8);
       s += `<rect x="-6" y="-5" width="16" height="40" rx="2" fill="#123b8a"/>` + ['GND', 'VCC', 'SDA', 'SCL'].map((t, k) => pin(0, k * 10) + lab(t, 12, k * 10 + 1.3, 'start', '#fff', 3.4)).join('');
+      return s;
+    }
+    case 'lcdpar': {    // modulo 80×36 mm: i 16 piedini in fila sul bordo in alto (1 VSS … 16 K), poi il vetro
+      let s = `<rect x="-14" y="-8" width="332" height="150" rx="5" fill="#1d6b3a" stroke="#0e3d20"/>` + vetroLCD(id, 28);
+      s += ['VSS', 'VDD', 'V0', 'RS', 'RW', 'E', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'A', 'K'].map((t, k) => pin(k * 10, 0) + lab(t, k * 10, -3.4, 'middle', '#fff', 3)).join('');   // nomi sopra i piedini: sotto ci va l'etichetta del componente
       return s;
     }
     case 'oled': case 'oledspi': {
@@ -144,7 +161,7 @@ const canvas = new Map();
 export function busFrame(el1, now) {
   for (const st of BUS.dev.values()) {
     const c = st.c;
-    if (c.type === 'lcd16x2' && (st.agg || st.lcd && st.lcd.blink)) {
+    if ((c.type === 'lcd16x2' || c.type === 'lcdpar') && (st.agg || st.lcd && st.lcd.blink)) {
       const g = el1(`[data-lcd="${c.id}"]`), f = el1(`[data-lcdfondo="${c.id}"]`);
       if (!g) continue;
       const l = st.lcd, t = g.querySelectorAll('text');

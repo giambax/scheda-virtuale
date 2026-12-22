@@ -16,10 +16,15 @@
  *   sv_out  → righe di eventi (stesso protocollo della versione per Mac)
  *   sv_in   → righe di comandi dalla pagina (SharedArrayBuffer)
  *   sv_sleep→ attesa precisa (Atomics.wait) per andare a tempo reale
+ *
+ * Modo «.elf» (21/12/2026): sim/emu.c include questo file con SV_ELF definito e ne usa solo dispositivi, livelli dei
+ * pin, protocollo e comandi; processore, periferiche e tempo li fa lui (niente funzioni HAL_*: sono nel file .elf).
+ * Senza SV_ELF il codice che si compila è lo stesso di prima.
  */
 /* Apple clang predefinisce __weak (Objective-C): qui serve quello della HAL */
 #undef __weak
 #define __weak __attribute__((weak))
+#ifndef SV_ELF
 /* Queste funzioni hanno firme diverse (const o no) a seconda della versione
  * della HAL: le rinomino mentre includo l'header e le definisco qui sotto. */
 #define HAL_RCC_OscConfig HAL_RCC_OscConfig__hdr
@@ -63,6 +68,7 @@
 #undef HAL_UART_GetError
 #undef HAL_ADC_ConfigChannel
 #undef HAL_ADC_GetValue
+#endif /* SV_ELF */
 #include <stdio.h>
 #include <stddef.h>
 #include <ctype.h>
@@ -96,8 +102,10 @@ int user_main(void);
 /* ------------------------------------------------------------------ */
 /* Variabili che nella HAL vera stanno in stm32f4xx_hal.c / system_*.c */
 __IO uint32_t uwTick;
+#ifndef SV_ELF
 uint32_t uwTickPrio = (1UL << __NVIC_PRIO_BITS);
 HAL_TickFreqTypeDef uwTickFreq = HAL_TICK_FREQ_DEFAULT;
+#endif
 uint32_t SystemCoreClock = 16000000U;
 const uint8_t AHBPrescTable[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
 const uint8_t APBPrescTable[8]  = {0, 0, 0, 0, 1, 2, 3, 4};
@@ -236,6 +244,7 @@ void __sim_stub(const char *name)
   X(SPI3_IRQn, SPI3_IRQHandler, "SPI3")
 
 #define X_WEAK(n, h, s) __attribute__((weak)) void h(void) {}
+#ifndef SV_ELF
 IRQ_LIST(X_WEAK)
 
 typedef void (*handler_t)(void);
@@ -247,6 +256,7 @@ static handler_t irq_handler(int irqn)
     default: return NULL;
   }
 }
+#endif /* SV_ELF */
 static const char *irq_name(int irqn)
 {
   switch (irqn) {
@@ -260,14 +270,19 @@ static const char *irq_name(int irqn)
 static volatile uint8_t pend[NIRQ];
 static uint64_t irq_count[NIRQ];
 
+#ifndef SV_ELF
 static void pend_irq(int irqn) { if (irqn >= -16 && irqn < NIRQ - 16) pend[irqn + 16] = 1; }
-
+#else
+static void pend_irq(int irqn);
+static void deliver(void) {}          /* gli interrupt li decide emu.c */
+#endif /* SV_ELF */
 static int irq_enabled(int irqn)
 {
   if (irqn == SysTick_IRQn) return (SysTick->CTRL & 3u) == 3u;
   if (irqn < 0) return 1;
   return (NVIC->ISER[irqn >> 5] >> (irqn & 31)) & 1u;
 }
+#ifndef SV_ELF
 static int irq_prio(int irqn) { return (int)NVIC_GetPriority((IRQn_Type)irqn); }
 static int irq_preempt(int irqn)
 {
@@ -332,7 +347,8 @@ void sim_NVIC_SetPendingIRQ(IRQn_Type n)   { pend_irq(n); }
 void sim_NVIC_ClearPendingIRQ(IRQn_Type n) { if ((int)n >= -16) pend[n + 16] = 0; }
 uint32_t sim_NVIC_GetPendingIRQ(IRQn_Type n) { return pend[n + 16]; }
 uint32_t sim_NVIC_GetEnableIRQ(IRQn_Type n)  { return (uint32_t)irq_enabled(n); }
-
+#endif /* SV_ELF */
+#ifndef SV_ELF
 static void flush_rings_now(void);
 void sim_NVIC_SystemReset(void)
 {
@@ -340,7 +356,7 @@ void sim_NVIC_SystemReset(void)
   out_flush();
   exit(42);                             /* il worker vede il codice 42 e riparte */
 }
-
+#endif /* SV_ELF */
 /* ------------------------------------------------------------------ */
 /* Clock                                                               */
 static uint32_t clk_sysclk(void)
@@ -369,6 +385,7 @@ static inline uint64_t cycles_per_ms(void)
   return cpm_val;
 }
 
+#ifndef SV_ELF
 void SystemInit(void) {}
 void SystemCoreClockUpdate(void) { SystemCoreClock = clk_hclk(); }
 
@@ -452,9 +469,80 @@ int sim_printf(const char *fmt, ...)
   if (n > 0) _write(1, b, n);
   return n;
 }
+/* printf della libc ridotta (newlib-nano) quando nel progetto i float non sono attivi (SIM_NOFLOAT in sim_pre.h):
+ * verificato sul codice macchina di _svfprintf_r in un .elf di CubeIDE: se _printf_float non c'è, %e %f %g saltano
+ * il loro double e non scrivono niente; tutto il resto è normale */
+int sim_nf_vsnprintf(char *s, size_t n, const char *fmt, va_list ap0)
+{
+  va_list ap;
+  va_copy(ap, ap0);
+  size_t o = 0;
+  #define NF_CH(c) do { if (o + 1 < n) s[o] = (c); o++; } while (0)
+  while (*fmt) {
+    if (*fmt != '%') { NF_CH(*fmt); fmt++; continue; }
+    char sp[48]; int k = 0, l = 0, z = 0, L = 0;
+    sp[k++] = *fmt++;
+    while (*fmt && strchr("-+ #0", *fmt)) { if (k < 8) sp[k++] = *fmt; fmt++; }
+    for (int giro = 0; giro < 2; giro++) {                  /* larghezza, poi .precisione */
+      if (giro) { if (*fmt != '.') break; fmt++; }
+      int v = 0, c_e = giro;
+      if (*fmt == '*') { v = va_arg(ap, int); fmt++; c_e = 1; }
+      else while (*fmt >= '0' && *fmt <= '9') { if (v < 100000) v = v * 10 + (*fmt - '0'); fmt++; c_e = 1; }
+      if (giro && v < 0) c_e = 0;                           /* precisione negativa = come se non ci fosse */
+      if (c_e) k += snprintf(sp + k, 14, giro ? ".%d" : "%d", v);
+    }
+    while (*fmt && strchr("hlLjzt", *fmt)) { if (*fmt == 'l') l++; else if (*fmt == 'j') l = 2; else if (*fmt == 'L') L = 1; else if (*fmt != 'h') z = 1; if (k < 40) sp[k++] = *fmt; fmt++; }
+    char c = *fmt;
+    if (!c) break;
+    fmt++;
+    sp[k++] = c; sp[k] = 0;
+    if (strchr("efgEFG", c)) {
+      if (L) (void)va_arg(ap, long double); else (void)va_arg(ap, double);
+      WARN_ONCE(110, "printf/sprintf con %%%c, ma nel progetto CubeIDE i float non sono attivi: il numero non esce, come sulla scheda vera. Attiva «Use float with printf from newlib-nano (-u _printf_float)» in Project > Properties > C/C++ Build > Settings > MCU Settings, oppure stampa parte intera e decimali con %%d.", c);
+      continue;
+    }
+    char pic[64], *b = pic; int r = 0;
+    #define NF_FA(arg) do { r = snprintf(pic, sizeof pic, sp, arg); if (r >= (int)sizeof pic && (b = malloc((size_t)r + 1))) snprintf(b, (size_t)r + 1, sp, arg); } while (0)
+    if (c == '%') { NF_CH('%'); continue; }
+    else if (c == 'n') { (void)va_arg(ap, void *); continue; }
+    else if (c == 's') { const char *v = va_arg(ap, const char *); NF_FA(v); }
+    else if (c == 'p') { void *v = va_arg(ap, void *); NF_FA(v); }
+    else if (c == 'c') { int v = va_arg(ap, int); if (k == 2) { NF_CH((char)v); continue; } NF_FA(v); }
+    else if (strchr("diuoxX", c)) {
+      if (l >= 2) { long long v = va_arg(ap, long long); NF_FA(v); }
+      else if (l || z) { long v = va_arg(ap, long); NF_FA(v); }
+      else { int v = va_arg(ap, int); NF_FA(v); }
+    }
+    else { NF_CH(c); continue; }                            /* conversione sconosciuta: la libc ridotta scrive la lettera */
+    if (!b) { b = pic; r = (int)sizeof pic - 1; }
+    for (int i = 0; i < r; i++) NF_CH(b[i]);
+    if (b != pic) free(b);
+    #undef NF_FA
+  }
+  #undef NF_CH
+  if (n) s[o < n ? o : n - 1] = 0;
+  va_end(ap);
+  return (int)o;
+}
+int sim_nf_snprintf(char *s, size_t n, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = sim_nf_vsnprintf(s, n, fmt, ap); va_end(ap); return r; }
+int sim_nf_sprintf(char *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = sim_nf_vsnprintf(s, 0x7FFFFFFF, fmt, ap); va_end(ap); return r; }
+int sim_nf_printf(const char *fmt, ...)
+{
+  char b[2048];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = sim_nf_vsnprintf(b, sizeof b, fmt, ap);
+  va_end(ap);
+  if (n > (int)sizeof b - 1) n = sizeof b - 1;
+  if (n > 0) _write(1, b, n);
+  return n;
+}
 int sim_puts(const char *s) { _write(1, (char *)s, (int)strlen(s)); _write(1, "\n", 1); return 1; }
 int sim_putchar(int c) { char ch = (char)c; _write(1, &ch, 1); return c; }
-
+#else
+static double dev_now(void);
+static void read_commands(void);
+#endif /* SV_ELF */
 /* ------------------------------------------------------------------ */
 /* GPIO                                                                */
 static GPIO_TypeDef *gp[8];
@@ -528,6 +616,7 @@ static int dev_drv(int pk, int *lv)
   return 0;
 }
 
+#ifndef SV_ELF
 /* tempo simulato in ms, con la frazione del millisecondo già "spesa" dal codice */
 static double dev_now(void)
 {
@@ -537,7 +626,7 @@ static double dev_now(void)
   else f = main_mark_ms == now ? (double)main_cyc / cpm : 0;
   return (double)now + (f > 0.999 ? 0.999 : f);
 }
-
+#endif /* SV_ELF */
 static void dev_capture(void)
 {
   for (int p = 0; p < 8; p++) {
@@ -765,6 +854,7 @@ static void devs_parse(const char *line)
 
 static int bus_h;                        /* c'è un dispositivo sui GPIO: HC-SR04 o LCD parallelo (sim_bus.c) */
 static void bus_gpio(void);
+#ifndef SV_ELF
 void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init)
 {
   int p = port_index(GPIOx);
@@ -845,6 +935,7 @@ GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)
   uint32_t v = (GPIOx->IDR & ~uscite) | (GPIOx->ODR & uscite);
   return (v & GPIO_Pin) ? GPIO_PIN_SET : GPIO_PIN_RESET;
 }
+#endif /* SV_ELF */
 /* analizzatore logico: ogni scrittura con HAL_GPIO_WritePin/TogglePin esce subito con il
  * tempo simulato in µs ("G us porta ODR"), non solo a fine millisecondo come "C".
  * Al massimo G_MAX_MS righe per ms: un ciclo che commuta a raffica non intasa la pagina
@@ -862,6 +953,7 @@ static void gpio_fine_emit(GPIO_TypeDef *g)
   if (++g_n > G_MAX_MS) return;
   emit("G %.0f %d %x", dev_now() * 1000.0, p, (unsigned)(g->ODR & 0xFFFFu));
 }
+#ifndef SV_ELF
 void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, GPIO_PinState PinState)
 {
   charge(GPIO_CYC);                     /* prima di leggere ODR: un interrupt può scattare qui, come sulla scheda */
@@ -882,7 +974,7 @@ void HAL_GPIO_EXTI_IRQHandler(uint16_t GPIO_Pin)
     HAL_GPIO_EXTI_Callback(GPIO_Pin);
   }
 }
-
+#endif /* SV_ELF */
 static int exti_irq(int line)
 {
   if (line <= 4) return EXTI0_IRQn + line;
@@ -918,6 +1010,7 @@ static int tim_clock_on(simtim_t *s)
 static double tim_clk(simtim_t *s) { return s->apb2 ? clk_tim2() : clk_tim1(); }
 static uint32_t tim_arr(simtim_t *s) { return s->bits32 ? s->t->ARR : (s->t->ARR & 0xFFFFu); }
 
+#ifndef SV_ELF
 static void tim_sanitize(simtim_t *s)
 {
   uint32_t v = s->t->SR & s->sr_sh & 0x1FFFu;
@@ -957,7 +1050,9 @@ static void tim_process_egr(simtim_t *s)
 }
 
 static int64_t floordiv(int64_t a, int64_t b) { int64_t q = a / b; if ((a % b != 0) && ((a < 0) != (b < 0))) q--; return q; }
-
+#else
+static void tim_setflag(simtim_t *s, uint32_t f);
+#endif /* SV_ELF */
 static uint32_t tim_ocm(simtim_t *s, int ch)
 {
   uint32_t ccmr = ch < 2 ? s->t->CCMR1 : s->t->CCMR2;
@@ -966,6 +1061,7 @@ static uint32_t tim_ocm(simtim_t *s, int ch)
   return (ccmr >> (sh + 4)) & 7u;
 }
 
+#ifndef SV_ELF
 static void tim_step(simtim_t *s)
 {
   TIM_TypeDef *t = s->t;
@@ -1026,7 +1122,7 @@ static void tim_step(simtim_t *s)
     if (!(t->CR1 & TIM_CR1_CEN)) break;
   }
 }
-
+#endif /* SV_ELF */
 /* uscita PWM/OC di un canale: livello, duty (‰, -1 = non periodico), frequenza */
 static void tim_output(simtim_t *s, int ch, int neg, int *level, int *duty, double *freq)
 {
@@ -1759,6 +1855,7 @@ static void adc_step(void) {}
 /* I2C, SPI, dispositivi sul bus, timer al µs e input capture (punto L) */
 #include "sim_bus.c"
 
+#ifndef SV_ELF
 /* ------------------------------------------------------------------ */
 /* Core HAL, NVIC, SysTick, RCC                                        */
 __weak void HAL_MspInit(void) {}
@@ -1894,7 +1991,7 @@ uint32_t HAL_RCC_GetSysClockFreq(void) { return clk_sysclk(); }
 uint32_t HAL_RCC_GetHCLKFreq(void) { SystemCoreClock = clk_hclk(); return SystemCoreClock; }
 uint32_t HAL_RCC_GetPCLK1Freq(void) { return clk_pclk1(); }
 uint32_t HAL_RCC_GetPCLK2Freq(void) { return clk_pclk2(); }
-
+#endif /* SV_ELF */
 /* ------------------------------------------------------------------ */
 /* Ingressi dal sito                                                   */
 typedef struct { char type; int a, b, c; uint8_t data[256]; int n; } input_t;
@@ -1916,6 +2013,9 @@ static void sched_push(int d, int p, int pin, int v)
   pthread_mutex_unlock(&inq_mx);
 }
 
+#ifdef SV_ELF
+static void emu_uart_rx(int num, const uint8_t *d, int n);
+#endif
 static void process_inputs(void)
 {
   input_t loc[256];
@@ -1936,7 +2036,11 @@ static void process_inputs(void)
   for (int i = 0; i < n; i++) {
     input_t *e = &loc[i];
     if (e->type == 'I' && e->a >= 0 && e->a < 8 && e->b >= 0 && e->b < 16) ext_in[e->a][e->b] = (int8_t)e->c;
+#ifdef SV_ELF
+    if (e->type == 'R') emu_uart_rx(e->a, e->data, e->n);
+#else
     if (e->type == 'R') uart_rx_push(e->a, e->data, e->n);
+#endif
   }
 }
 
@@ -2018,6 +2122,9 @@ static void tim_encoder_edges(const uint16_t *nl)
   }
 }
 
+#ifdef SV_ELF
+static void emu_fronti(const uint16_t *nl);
+#endif
 static void update_pins(int detect_edges)
 {
   uint16_t nl[8] = {0};
@@ -2075,6 +2182,9 @@ static void update_pins(int detect_edges)
     }
   }
   tim_encoder_edges(nl);
+#ifdef SV_ELF
+  if (detect_edges) emu_fronti(nl);       /* input capture, trigger e linee EXTI */
+#endif
   memcpy(lvl, nl, sizeof lvl);
 }
 
@@ -2126,6 +2236,7 @@ static void pace(void)
   else if (n - next_deadline > 100.0) next_deadline = n;        /* troppo indietro (scheda in background): non recuperare */
 }
 
+#ifndef SV_ELF
 static double systick_acc;
 static void systick_step(void)
 {
@@ -2141,8 +2252,9 @@ static void systick_step(void)
   if (!(ctrl & SysTick_CTRL_TICKINT_Msk)) return;
   for (uint64_t k = 0; k < n && k < 200; k++) { pend_irq(SysTick_IRQn); deliver(); }
 }
-
+#endif /* SV_ELF */
 static void comm_tick(void);
+#ifndef SV_ELF
 static void sim_step(void)
 {
   pace();
@@ -2174,7 +2286,7 @@ static void sim_step(void)
   step_depth--;
   if (top) { comm_tick(); out_flush(); }
 }
-
+#endif /* SV_ELF */
 /* ------------------------------------------------------------------ */
 /* Comunicazione con la pagina                                         */
 /* Variabili osservate dal sito: rilette ~10 volte al secondo, si mandano
@@ -2185,6 +2297,7 @@ static void sim_step(void)
 typedef struct { uint32_t addr; uint32_t size; int used; uint8_t last[512]; int have; } watch_t;
 static watch_t watches[NWATCH];
 
+#ifndef SV_ELF
 static void watch_poll(void)
 {
   static const char hx[] = "0123456789abcdef";
@@ -2203,7 +2316,9 @@ static void watch_poll(void)
     out_put(line, (uint32_t)o);
   }
 }
-
+#else
+static void watch_poll(void);           /* le variabili stanno nella RAM della scheda: emu.c */
+#endif /* SV_ELF */
 /* stato per il sito (tempo, interrupt contati, variabili) a intervalli di tempo reale */
 static void comm_tick(void)
 {
@@ -2290,6 +2405,9 @@ static void push_input(input_t *e)
 }
 
 /* una riga di comando dalla pagina (stesso protocollo della versione per Mac) */
+#ifdef SV_ELF
+static void emu_comando(char *line);
+#endif
 static void handle_line(char *line)
 {
   input_t e;
@@ -2329,6 +2447,10 @@ static void handle_line(char *line)
 #ifdef SIM_DBG
   } else if (line[0] == 'B' || line[0] == 'Z') {
     dbg_comando(line);
+#endif
+#ifdef SV_ELF
+  } else if (line[0] == 'A') {
+    emu_comando(line);
 #endif
   } else if (line[0] == 'G') {
     /* G <id> <addr hex> <size>   oppure   G -   (cancella tutto) */
@@ -2575,6 +2697,7 @@ static void dbg_comando(char *line)
 }
 #endif
 
+#ifndef SV_ELF
 int main(void)
 {
   sim_init();
@@ -2588,3 +2711,4 @@ int main(void)
   emit("X main() è terminato: sulla scheda vera il micro resta fermo in un ciclo infinito.");
   for (;;) main_wait_tick();
 }
+#endif /* SV_ELF */

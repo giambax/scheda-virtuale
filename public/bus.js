@@ -6,7 +6,7 @@
 //  - le EEPROM salvano nel progetto i byte scritti ("F i w ind hex");
 //  - il pannello (doppio clic) dei sensori ha i cursori per cambiare le grandezze mentre il programma gira.
 // Lo usa breadboard.js (import). Niente HTML dai dati: i testi del display vanno in textContent.
-import * as K from './circuito.js?v=20261216-1637';
+import * as K from './circuito.js?v=20261222-0805';
 
 export const TIPI_BUS = ['lcd16x2', 'lcdpar', 'oled', 'oledspi', 'lm75', 'mpu6050', 'eeprom', 'eeprom256', 'hcsr04'];
 export const SENSORI = ['lm75', 'mpu6050', 'hcsr04', 'eeprom', 'eeprom256'];
@@ -156,6 +156,19 @@ function riga(lcd, r) {
   }
   return s;
 }
+// le due righe del display come si vedono (cursore e lampeggio compresi); anche per lo schema (schema.js)
+export function testoLCD(l, now) {
+  const on = l && l.disp, out = [];
+  for (let r = 0; r < 2; r++) {
+    let s = on ? riga(l, r) : '';
+    if (on && (l.cur || (l.blink && (now / 400 | 0) % 2)) && (l.ac >= 0x40) === (r === 1)) {
+      const k = ((l.ac & 0x3F) - l.shift + 40) % 40;
+      if (k < 16) s = s.slice(0, k) + (l.blink && (now / 400 | 0) % 2 ? '█' : '_') + s.slice(k + 1);
+    }
+    out.push(s);
+  }
+  return out;
+}
 // a ogni fotogramma (breadboard.js): display e valori dei sensori
 const canvas = new Map();
 export function busFrame(el1, now) {
@@ -165,15 +178,8 @@ export function busFrame(el1, now) {
       const g = el1(`[data-lcd="${c.id}"]`), f = el1(`[data-lcdfondo="${c.id}"]`);
       if (!g) continue;
       const l = st.lcd, t = g.querySelectorAll('text');
-      const on = l && l.disp;
-      for (let r = 0; r < 2; r++) {
-        let s = on ? riga(l, r) : '';
-        if (on && (l.cur || (l.blink && (now / 400 | 0) % 2)) && (l.ac >= 0x40) === (r === 1)) {
-          const k = ((l.ac & 0x3F) - l.shift + 40) % 40;
-          if (k < 16) s = s.slice(0, k) + (l.blink && (now / 400 | 0) % 2 ? '█' : '_') + s.slice(k + 1);
-        }
-        if (t[r].textContent !== s) t[r].textContent = s;
-      }
+      const righe = testoLCD(l, now);
+      for (let r = 0; r < 2; r++) if (t[r].textContent !== righe[r]) t[r].textContent = righe[r];
       if (f) f.setAttribute('fill', l && l.luce ? '#9bd13a' : '#4a5a2a');
       st.agg = false;
     } else if ((c.type === 'oled' || c.type === 'oledspi') && st.agg) {

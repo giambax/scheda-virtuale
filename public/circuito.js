@@ -143,7 +143,7 @@ export const STRUMENTI = ['dmm', 'scope', 'gen', 'psu'];
 export const OPZIONI = {
   res: [['r', 330, 1, 1e7], ['span', 4, 2, 10]],
   led: [['color', 'red', ['red', 'green', 'yellow', 'blue', 'white']]],
-  button: [],
+  button: [['lat', 0, [0, 1]]],        // 1 = interruttore a ritenuta (un clic chiude, un altro apre)
   jumper: [['span', 2, 1, 20]],
   bb830: [], bb400: [], binari: [],
   seg7: [['anode', 0, [0, 1]]],
@@ -272,7 +272,7 @@ export function pulisciBreadboard(d) {
   // posizioni dei simboli nella vista schema (schema.js): { id: [x, y, rot] }, solo per componenti che ci sono
   // (più "nucleo" per il blocco della scheda); se mancano si dispongono da soli
   if (d.schema && typeof d.schema === 'object' && !Array.isArray(d.schema)) {
-    const ok = new Set([...out.comps.map(c => c.id), 'nucleo']), sch = {};
+    const ok = new Set([...out.comps.map(c => c.id), 'nucleo', 'U1']), sch = {};
     for (const [k, v] of Object.entries(d.schema).slice(0, 3 * MAX_COMP + 1)) {
       // anche i simboli di massa e alimentazione spostati a mano (punto K): "g:<componente>:<piedino>"
       const g = /^g:(\w{1,24}):([\w+\-]{1,8})$/.exec(k);
@@ -292,6 +292,16 @@ export function pulisciBreadboard(d) {
       if (e.p || e.col) sf[k] = e;
     }
     if (Object.keys(sf).length) out.schemaFili = sf;
+  }
+  // schema disegnato (schema-modello.js): nodi e simboli di alimentazione, fili tra i piedini
+  if (d.sch && typeof d.sch === 'object') {
+    const s = { n: {}, f: [] }, xy = q => [Math.round(num(q && q[0], -500, 1500, 0)), Math.round(num(q && q[1], -500, 1500, 0))], rif = r => typeof r === 'string' && /^(@U|@N|\w{1,24}):[\w+\-]{1,24}$/.test(r), ids2 = new Set();
+    for (const [k, v] of Object.entries(d.sch.n || {}).slice(0, MAX_FILI)) if (/^\w{1,24}$/.test(k) && Array.isArray(v)) s.n[k] = ['GND', '5V', '3V3'].includes(v[2]) ? [...xy(v), v[2]] : xy(v);
+    for (const f of Array.isArray(d.sch.f) ? d.sch.f.slice(0, 2 * MAX_FILI) : []) {
+      if (!f || !rif(f.a) || !rif(f.b) || typeof f.id !== 'string' || !/^\w{1,24}$/.test(f.id) || ids2.has(f.id)) continue;
+      ids2.add(f.id); const e = { id: f.id, a: f.a, b: f.b }; if (Array.isArray(f.p) && f.p.length >= 2) e.p = f.p.slice(0, MAX_PIEGHE + 2).map(xy); if (COLORI_FILO.includes(f.col)) e.col = f.col; s.f.push(e);
+    }
+    if (s.f.length || Object.keys(s.n).length) out.sch = s;
   }
   if (d.schemaColori) out.schemaColori = 1;     // fili dello schema con i colori della breadboard
   return out;

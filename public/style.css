@@ -549,28 +549,45 @@ body[data-vista="breadboard"] .vista-btn.on { background: var(--panel); }
 .vista-scheda .scheda-grid { grid-template-columns: minmax(300px, 520px) minmax(0, 1fr); max-width: 1300px; margin: 0 auto; padding: 16px; }
 .vista-scheda #board { max-width: 520px; }
 
-/* vista Schema (schema.js) */
+/* vista Schema (schema.js): editor come Proteus/Multisim. Chiaro: carta avorio, blocchi giallo chiaro, contorni
+   rosso scuro, fili verdi, scritte marroni. Scuro: fondo verde-nero, blocchi oliva, contorni salmone, fili verde chiaro, scritte crema. */
+:root { --sch-carta: #fbf8ee; --sch-punto: #cfc6a8; --sch-blocco: #fff6c4; --sch-bordo: #8b1a1a; --sch-filo: #2e7d32; --sch-testo: #5a3714; --sch-scelto: #1565c0; --sch-errore: #e53935; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sch-carta: #0c1710; --sch-punto: #2a4a31; --sch-blocco: #2e3814; --sch-bordo: #f2917f; --sch-filo: #8fe39b; --sch-testo: #f3e9cf; --sch-scelto: #6ab7ff; --sch-errore: #ff6b6b; } }
+:root[data-theme="dark"] { --sch-carta: #0c1710; --sch-punto: #2a4a31; --sch-blocco: #2e3814; --sch-bordo: #f2917f; --sch-filo: #8fe39b; --sch-testo: #f3e9cf; --sch-scelto: #6ab7ff; --sch-errore: #ff6b6b; }
 .vista-schema { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.sch-wrap { flex: 1; min-height: 0; background: var(--sch-carta); }
-#sch-svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; color: var(--sch-tratto); --sch-fondo: var(--sch-carta); }
-:root { --sch-carta: #fffdf8; --sch-tratto: #1b1c1f; --sch-aperto: #c0302b; --sch-etichetta: #047088; }
-:root[data-theme="dark"] { --sch-carta: #0f1012; --sch-tratto: #e4e2dd; --sch-aperto: #f26b6b; --sch-etichetta: #4fd0e8; }
-.sch-filo { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
-/* punto K: fili e simboli di alimentazione modificabili */
-.sch-gambo { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
-.sch-filo { cursor: pointer; }
-.sch-filo.sch-sel { stroke-width: 3; }
-.sch-alim { cursor: move; }
-.sch-alim.sch-sel { color: var(--accent); }
-#sch-svg.filo, #sch-svg.filo * { cursor: crosshair; }
+.sch-wrap { flex: 1; min-height: 0; background: var(--sch-carta); position: relative; overflow: hidden; }
+#sch-svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; font-family: system-ui, sans-serif; cursor: default; }
+#sch-svg.sul-pin { cursor: crosshair; }
+.sch-filo { fill: none; stroke: var(--sch-filo); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.sch-filo.sch-sel { stroke-width: 3.2; filter: drop-shadow(0 0 2px var(--sch-scelto)); }
+.sch-giunz, .sch-nodo { fill: var(--sch-filo); }
+.sch-nodo.sch-sel { stroke: var(--sch-scelto); stroke-width: 2; }
+.sch-alim.sch-sel line, .sch-sel > g > line, .sch-sel > g > rect, .sch-sel > g > path, .sch-sel > g > circle:not([data-sled]) { stroke: var(--sch-scelto); }
+.sch-err > g > line, .sch-err > g > rect, .sch-err > g > path, .sch-err > g > circle:not([data-sled]) { stroke: var(--sch-errore); }
+.sch-err > text.sch-val { fill: var(--sch-errore); }
+.sch-riquadro { fill: none; stroke: var(--sch-scelto); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
+.sch-filo-tmp { fill: none; stroke: var(--sch-scelto); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.sch-filo-tmp.ok { stroke-dasharray: none; }
+.sch-capo { fill: none; stroke: var(--sch-scelto); stroke-width: 1.6; }
+.sch-capo.ok { stroke-width: 2.4; }
+#sch-svg text { font-family: system-ui, sans-serif; pointer-events: none; }
+#sch-svg text.sch-rif { font-weight: 600; }
+/* pallini dei pin della scheda: vuoto = fermo, rosso = alto, blu = basso; pieno = uscita, anello = ingresso */
+.sch-pin { fill: var(--sch-blocco); stroke: var(--sch-bordo); stroke-width: 1; }
+.sch-pin[data-st="out1"] { fill: #e53935; stroke: #e53935; }
+.sch-pin[data-st="out0"] { fill: #1e5bd8; stroke: #1e5bd8; }
+.sch-pin[data-st="in1"] { fill: var(--sch-blocco); stroke: #e53935; stroke-width: 2.4; }
+.sch-pin[data-st="in0"] { fill: var(--sch-blocco); stroke: #1e5bd8; stroke-width: 2.4; }
+.sch-pin[data-st="af"] { fill: #8e44ad; stroke: #8e44ad; }
+.sch-pin[data-st="an"] { fill: #2e9e4f; stroke: #2e9e4f; }
+.sch-pin[data-st="alim"] { fill: #f39c12; stroke: #f39c12; }
+.sch-barra { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .sch-barra button.on { background: var(--accent); color: var(--on-accent); }
+.sch-prop label:has([data-k="span"]) { display: none; }
 #sch-colori button { width: 18px; height: 18px; border-radius: 50%; padding: 0; border: 1px solid #0006; }
 #sch-colori button[data-col=""] { width: auto; border-radius: 9px; padding: 0 6px; font-size: 11px; background: var(--panel, #333); color: inherit; }
-#sch-colori button.on { outline: 2px solid var(--accent); outline-offset: 1px; }
-.sch-sim { cursor: move; }
-.sch-sim.sch-sel { color: var(--accent); }
-.sch-lab text { font-family: sans-serif !important; }
-.sch-barra { display: flex; gap: 6px; align-items: center; }
+.banco .sch-prop { padding: 4px 10px; min-height: 37px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.banco #sch-stato { padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--border); }
 
 /* debug passo passo (debug.js) */
 .dbgbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; margin: 0 !important; background: color-mix(in srgb, #ffc400 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, #ffc400 45%, var(--border)); }
@@ -668,3 +685,15 @@ mark.guida-trovato { background: color-mix(in srgb, var(--accent) 28%, transpare
 :root[data-theme="dark"] .proj.sel { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 :root[data-theme="dark"] .pal-voce.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
 :root[data-theme="dark"] select:focus, :root[data-theme="dark"] input:focus { box-shadow: 0 0 0 1px var(--accent); }
+
+/* banco senza un progetto aperto (breadboard.js senzaProgetto) */
+.senza-progetto { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 6; width: min(440px, calc(100% - 32px));
+  padding: 22px 24px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 14px 40px rgb(0 0 0 / .18); text-align: center; }
+.senza-progetto[hidden] { display: none; }
+.senza-progetto p { margin: 0 0 14px; font-size: 15px; line-height: 1.45; }
+.senza-progetto .sp-bottoni { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+/* schema: anteprima del simbolo da posare (schema.js fantasma) */
+#sch-fantasma { pointer-events: none; }
+.sch-fantasma { opacity: .5; }
+.sch-fantasma.aggancio { opacity: .85; }

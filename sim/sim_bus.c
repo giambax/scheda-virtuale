@@ -26,6 +26,7 @@
  * es. delay_us o la misura dell'eco) e input capture dei timer (HAL_TIM_IC_*).
  */
 
+#ifndef SV_ELF
 /* ------------------------------------------------------------------ */
 /* Contatori dei timer al µs: ogni ms tim_step porta CNT al valore giusto; in mezzo al ms, a ogni      */
 /* "spesa" di cicli (charge), CNT = valore a inizio ms + frazione del ms × conteggi per ms. Se il        */
@@ -91,7 +92,12 @@ static void bus_fine(void)
   }
   if (echo_any) echo_fine(t);
 }
-
+#else
+static int echo_any, bus_h;
+static int hexval(int c);
+static void fine_passo(void);             /* emu.c: mette in agenda il prossimo fronte dell'eco */
+static void pin_edge_now(int p, int pin, int v);
+#endif /* SV_ELF */
 #ifdef HAL_TIM_MODULE_ENABLED
 /* ------------------------------------------------------------------ */
 /* Input capture (HAL_TIM_IC_*): il fronte sul pin copia CNT in CCRx (al µs con i contatori qui sopra) */
@@ -133,6 +139,7 @@ HAL_StatusTypeDef HAL_TIM_IC_Stop_IT(TIM_HandleTypeDef *h, uint32_t c)  { return
 HAL_TIM_StateTypeDef HAL_TIM_IC_GetState(const TIM_HandleTypeDef *h) { return h->State; }
 #endif
 
+#ifndef SV_ELF
 /* fronte su un pin d'ingresso a metà ms (eco dell'HC-SR04): IDR, EXTI e input capture subito */
 static void pin_edge_now(int p, int pin, int v)
 {
@@ -165,7 +172,7 @@ static void pin_edge_now(int p, int pin, int v)
   }
   deliver();
 }
-
+#endif /* SV_ELF */
 /* ------------------------------------------------------------------ */
 /* Dispositivi                                                         */
 #define NBUS 16
@@ -544,6 +551,8 @@ HAL_I2C_StateTypeDef HAL_I2C_GetState(I2C_HandleTypeDef *h) { return h->State; }
 HAL_I2C_ModeTypeDef HAL_I2C_GetMode(I2C_HandleTypeDef *h) { return h->Mode; }
 uint32_t HAL_I2C_GetError(I2C_HandleTypeDef *h) { return h->ErrorCode; }
 
+#endif /* HAL_I2C_MODULE_ENABLED: le due funzioni qui sotto servono anche a emu.c */
+#if defined HAL_I2C_MODULE_ENABLED || defined SV_ELF
 static busdev_t *i2c_find(int scl, int sda, int a7)
 {
   busdev_t *f = NULL;
@@ -568,6 +577,8 @@ static int i2c_pullup(int scl, int sda)
   return ok;
 }
 
+#endif
+#ifdef HAL_I2C_MODULE_ENABLED
 /* kind: 0 trasmetti, 1 ricevi, 2 scrivi in memoria, 3 leggi dalla memoria. Esito: 0 ok, 1 NACK, 2 bus bloccato */
 static int i2c_run(simi2c_t *b, I2C_HandleTypeDef *h, uint16_t dev, int kind, uint16_t mem, int msz, uint8_t *p, uint16_t n, double *us)
 {

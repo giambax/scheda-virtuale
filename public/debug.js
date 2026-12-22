@@ -283,6 +283,9 @@ window.dbgOnY = line => {
     const stessoPunto = D.fermo && D.fermo.id === r.id;   // rimandato dopo una modifica: resta sulla funzione scelta
     D.fermo = { id: r.id, perche: r.perche, prof: r.prof, ...daId(r.id) };
     D.frames = r.frames; D.vars = r.vars; if (!stessoPunto) D.selFrame = 0;
+    // modo .elf: fermo dentro la HAL (senza sorgente nel progetto) → si mostra la funzione del progetto che l'ha chiamata
+    if (!stessoPunto && !D.fermo.rel) { const k = D.frames.findIndex(f => daId(f.riga).rel); if (k > 0) D.selFrame = k; }
+    const qui = D.frames[D.selFrame] ? daId(D.frames[D.selFrame].riga) : D.fermo;
     // breakpoint con condizione: se è falsa si riparte subito (senza mostrare niente)
     if (r.perche === 'bp' && !stessoPunto) {
       const conds = Object.entries(D.opzBP[D.fermo.rel] || {}).filter(([rr, o]) => o.cond && rigaVera(D.fermo.rel, +rr) === D.fermo.riga);
@@ -293,7 +296,7 @@ window.dbgOnY = line => {
         if (errore) D.fermo.nota = 'condizione del breakpoint: ' + errore;
       }
     }
-    if (D.fermo.rel) { showTab('code'); SVeditor.show(D.fermo.rel, D.fermo.riga); }
+    if (qui.rel) { showTab('code'); SVeditor.show(qui.rel, qui.riga); }
     SVeditor.ridisegnaDbg();
     disegna();
     return;
@@ -337,7 +340,7 @@ function disegna() {
   const f = D.fermo;
   bar.querySelectorAll('[data-z]').forEach(b => { b.disabled = b.dataset.z === 'p' ? !!f : !f; });
   bar.querySelector('.dbg-dove').textContent = f
-    ? `Fermo in ${f.rel ? f.rel.split('/').pop() : '?'}:${f.riga} — ${{ bp: 'breakpoint', passo: 'passo', pausa: 'pausa' }[f.perche] || f.perche}${D.frames[0] ? ' · ' + D.frames[0].nome + '()' : ''}${f.nota ? ' · ' + f.nota : ''}`
+    ? `Fermo ${f.rel ? 'in ' + f.rel.split('/').pop() + ':' + f.riga : 'in una funzione fuori dal progetto'} — ${{ bp: 'breakpoint', passo: 'passo', pausa: 'pausa', bkpt: 'istruzione BKPT', wp: 'dato osservato' }[f.perche] || f.perche}${D.frames[0] ? ' · ' + D.frames[0].nome + '()' : ''}${f.nota ? ' · ' + f.nota : ''}`
     : D.mappa ? 'In esecuzione… (Pausa per fermarlo, o un breakpoint)' : 'Compilo per il debug…';
   // pannello "Debug"
   const box = $('#vars');
@@ -358,6 +361,7 @@ function disegna() {
   box.querySelectorAll('[data-mod]').forEach(td => td.addEventListener('dblclick', ev => { ev.preventDefault(); const [ind, tipo, dim] = td.dataset.mod.split(':'); const nome = td.parentNode.firstElementChild.textContent; const sum = td.querySelector('summary'); modifica(+ind, tipo, +dim, nome, (sum ? sum.textContent : td.textContent).split(/\s|→/)[0]); }));
   box.querySelectorAll('[data-tw]').forEach(b => b.addEventListener('click', () => { D.watch.splice(+b.dataset.tw, 1); ls.set(chiaveW(), JSON.stringify(D.watch)); disegna(); }));
   box.querySelector('.dbg-watch').addEventListener('submit', e => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (v && D.watch.length < 20) { D.watch.push(v); ls.set(chiaveW(), JSON.stringify(D.watch)); } disegna(); });
+  if (window.SVelf) SVelf.pannello(box);
 }
 const tipoLeggibile = v => {
   const base = (v.tn && v.tipo === 's' ? v.tn : v.tn && v.tipo === 'p' ? v.tn + ' *' : v.tn && D.enumi[v.tn] ? 'enum ' + v.tn : '') || { f: 'float', d: 'double', u: 'senza segno', i: 'con segno', c: 'char', b: 'bool', p: 'puntatore', s: 'struttura' }[v.tipo] || v.tipo;

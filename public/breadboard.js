@@ -6,8 +6,8 @@
 // si mandano agli ingressi della scheda i livelli letti sui nodi ("I porta pin livello").
 // Usa S, $, esc, cmd, addLog, pinInfo, parseKey, ADC_PIN di app.js, SEG_SHAPE/SEG_DIGIT/buzzSet di devices.js,
 // SV di local-server.js. Il circuito si salva nel progetto come file ".breadboard.json".
-import * as K from './circuito.js?v=20261216-1637';
-import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello } from './bus.js?v=20261216-1637';
+import * as K from './circuito.js?v=20261222-0805';
+import { TIPI_BUS, SENSORI, BUS, configBus, valori, onF, busSVG, busFrame, busProprieta, busPannello, testoLCD } from './bus.js?v=20261222-0805';
 
 const P = 10;                       // pixel SVG per passo (0,1")
 const NS = 'http://www.w3.org/2000/svg';
@@ -264,13 +264,38 @@ function incolla(off = 2) {
 
 // ------------------------------------------------------------------
 // Caricamento per progetto
-async function caricaProgetto(id) {
+// senza un progetto aperto il banco e lo schema non hanno dove salvare: lo si dice chiaro, con i pulsanti per aprirne o crearne uno.
+// insisti = l'utente ha provato a posare qualcosa (il riquadro si fa notare)
+function senzaProgetto(insisti) {
+  let d = $('#senza-progetto');
+  const app = document.body.classList.contains('nell-app');      // dentro l'app il progetto si sceglie dall'app (app-ponte.js)
+  if (d && d.dataset.app !== String(app)) { d.remove(); d = null; }
+  if (!d) {
+    d = document.createElement('div'); d.id = 'senza-progetto'; d.className = 'senza-progetto'; d.setAttribute('role', 'status'); d.dataset.app = String(app);
+    const t = document.createElement('p'), b = document.createElement('div'); b.className = 'sp-bottoni';
+    t.textContent = app ? 'Scegli il progetto di STM32CubeIDE da provare: poi qui disegni il circuito.' : 'Per disegnare un circuito apri un progetto o creane uno nuovo.';
+    const bot = (x, primario, fn) => { const e = document.createElement('button'); e.type = 'button'; e.className = primario ? 'primary' : 'ghost'; e.textContent = x; e.addEventListener('click', fn); b.append(e); };
+    if (app) bot('Scegli il progetto…', true, () => { const c = document.querySelector('#app-cambia'); if (c) c.click(); });
+    else { bot('＋ Nuovo progetto', true, () => $('#btn-nuovo').click()); bot('I miei progetti', false, () => window.SVlayout && SVlayout.cassettoAperto(true)); }
+    d.append(t, b); $('#banco').append(d);
+  }
+  const v = document.body.dataset.vista || 'breadboard';
+  d.hidden = !!B.caricato || !['breadboard', 'schema'].includes(v);
+  if (insisti && !d.hidden) { messaggioStato('Prima apri o crea un progetto'); d.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }], { duration: 320 }); }
+  return !B.caricato;
+}
+window.addEventListener('sv-vista', () => senzaProgetto());
+function caricaProgetto(id) {
+  B.inCarico = carica(id);
+  return B.inCarico;
+}
+async function carica(id) {
   B.proj = id; B.caricato = null;
   let d = null;
   try { d = id ? await window.SV.breadboard(id) : null; } catch {}
   if (B.proj !== id) return;
   B.bb = K.pulisciBreadboard(d);
-  B.caricato = id; B.undo = []; B.redo = []; B.sel.clear();
+  B.caricato = id; B.undo = []; B.redo = []; B.sel.clear(); senzaProgetto();
   B.premuti.clear(); B.enc = {}; B.capV.clear();
   rilascia();
   cambiato(false);
@@ -283,7 +308,7 @@ function rilascia() {
 
 // ------------------------------------------------------------------
 // Simulazione: stato esterno → soluzione (cache), media nel tempo, ingressi
-function costruisci() {
+function costruisci(invia = true) {
   B.dirtyCirc = false;
   B.net = K.netlist(B.bb);
   B.corti = K.corti(B.net);
@@ -301,14 +326,23 @@ function costruisci() {
   // dispositivi I2C/SPI e sensori (bus.js): se cambia come sono collegati, il simulatore li riceve di nuovo
   const righe = configBus(B.bb, B.net);
   for (const p of BUS.problemi) segnala(p);
-  const chiave = righe.filter(r => !/^E \d+ [vm] /.test(r)).join('|');
-  if (chiave !== B.busChiave) { B.busChiave = chiave; if (inCorsa()) cmd('E -', ...righe); }
+  const chiave = chiaveBus(righe);
+  if (chiave !== B.busChiave) { B.busChiave = chiave; if (invia && inCorsa()) cmd('E -', ...righe); }
 }
-// righe dei dispositivi per la scheda che parte (local-server.js, startSim)
-window.bbSimLines = id => {
+const chiaveBus = righe => righe.filter(r => !/^E \d+ [vm] /.test(r)).join('|');
+// righe dei dispositivi per la scheda che parte (local-server.js, startSim). Se la breadboard del progetto
+// si sta ancora leggendo (nell'app arriva dalla cartella), si aspetta: i dispositivi devono esserci da subito,
+// se no arrivano a programma avviato e l'LCD si accende a metà, dopo che il programma l'ha già inizializzato.
+window.bbSimLines = async id => {
+  if (S.selId === id && (B.proj !== id || !B.caricato)) {
+    if (B.proj !== id) { if (B.salvaT) salvaOra(); caricaProgetto(id); }
+    await B.inCarico;
+  }
   if (!B.caricato || B.proj !== id) return ['E -'];
-  if (B.dirtyCirc) costruisci();
-  return ['E -', ...configBus(B.bb, B.net)];
+  if (B.dirtyCirc) costruisci(false);
+  const righe = configBus(B.bb, B.net);
+  B.busChiave = chiaveBus(righe);                       // già mandate: costruisci() non le rimanda (rimandarle resetta l'LCD)
+  return ['E -', ...righe];
 };
 window.bbOnF = line => onF(line, (c, a, hex) => {
   const x = B.bb.comps.find(x => x.id === c.id);
@@ -631,7 +665,7 @@ function apriPannello(id) {
   d.className = 'strum-pan'; d.id = 'strum-pan';
   d.innerHTML = `<div class="sp-tit"><b></b><button type="button" class="ghost small" data-chiudi title="Chiudi">✕</button></div><div class="sp-corpo"></div>`;
   d.querySelector('b').textContent = `${c.label} — ${K.TIPI[c.type].nome}`;
-  $('.bb-wrap').append(d);
+  (document.body.dataset.vista === 'schema' && $('.sch-wrap') || $('.bb-wrap')).append(d);
   const pos = B.posPan || { x: 16, y: 16 };
   d.style.left = pos.x + 'px'; d.style.top = pos.y + 'px';
   d.querySelector('[data-chiudi]').addEventListener('click', chiudiPannello);
@@ -974,7 +1008,8 @@ function puntoFilo(w, m) {
   return { segmento: seg };
 }
 function premi(id, on) {
-  const st = B.pressT = B.pressT || {};
+  const st = B.pressT = B.pressT || {}, c = B.bb.comps.find(c => c.id === id);
+  if (c && c.opt.lat) { if (on) { if (B.premuti.has(id)) B.premuti.delete(id); else B.premuti.add(id); aggiornaIngressi(); } return; }   // interruttore: un clic chiude, un altro apre
   clearTimeout(st[id]);
   if (on) { st[id + 't'] = performance.now(); B.premuti.add(id); aggiornaIngressi(); return; }
   const wait = 120 - (performance.now() - (st[id + 't'] || 0));
@@ -982,16 +1017,21 @@ function premi(id, on) {
   if (wait > 0) st[id] = setTimeout(via, wait); else via();
 }
 // encoder KY-040: uno scatto = 4 fronti in quadratura (orario: prima CLK, poi DT)
-function scatto(id, dir) {
+function scatto(id, dir, ms = 12) {
   const seq = dir > 0 ? [[1, 0], [1, 1], [0, 1], [0, 0]] : [[0, 1], [1, 1], [1, 0], [0, 0]];
   B.encCoda = (B.encCoda || Promise.resolve()).then(() => new Promise(res => {
     let i = 0;
-    const passo = () => { const [a, b] = seq[i]; B.enc[id] = [a, b, (B.enc[id] || [0, 0, 0])[2]]; aggiornaIngressi(); if (++i < seq.length) setTimeout(passo, 12); else res(); };
+    const passo = () => { const [a, b] = seq[i]; B.enc[id] = [a, b, (B.enc[id] || [0, 0, 0])[2]]; aggiornaIngressi(); if (++i < seq.length) setTimeout(passo, ms); else res(); };
     passo();
   }));
   B.encPos[id] = (B.encPos[id] || 0) + dir;
   const r = document.querySelector(`[data-rot="${id}"]`);
   if (r) r.setAttribute('transform', `rotate(${B.encPos[id] * 18} 20 -30)`);
+}
+// treno di impulsi dell'encoder (f scatti al secondo, dir +1/-1); f = 0 lo ferma
+function treno(id, f, dir = 1) {
+  B.treni = B.treni || {}; clearInterval(B.treni[id]); delete B.treni[id];
+  if (f > 0) B.treni[id] = setInterval(() => { if (!B.bb.comps.some(c => c.id === id)) return treno(id, 0); if ((B.encCodaN || 0) < 3) { B.encCodaN = (B.encCodaN || 0) + 1; scatto(id, dir, Math.max(2, Math.min(12, 230 / f))); B.encCoda.then(() => { B.encCodaN--; }); } }, 1000 / f);
 }
 
 // Interazione (tappa A, come Multisim/Tinkercad):
@@ -1451,15 +1491,14 @@ function impostaPot(c, pos) {
   B.dirtyCirc = true;
   const r = document.querySelector(`[data-rot="${c.id}"]`);
   if (r) r.setAttribute('transform', `rotate(${(pos - 0.5) * 270} 20 -18)`);
-  const sl = $('#bb-prop [data-pos]');
-  if (sl && sl.value != pos * 100) sl.value = pos * 100;
+  for (const sl of document.querySelectorAll('.bb-prop [data-pos]')) if (sl.value != pos * 100) sl.value = pos * 100;
   clearTimeout(B.salvaT); B.salvaT = setTimeout(salvaOra, 800);
   aggiornaIngressi();
 }
 
 // pannello delle proprietà del componente scelto
-function pannelloProprieta() {
-  const box = $('#bb-prop');
+function pannelloProprieta(box = $('#bb-prop')) {
+  if (!box) return;
   const ids = [...B.sel], c = ids.length === 1 && B.bb.comps.find(c => c.id === ids[0]);
   aggiornaBottoni();
   if (!c) {
@@ -1477,9 +1516,9 @@ function pannelloProprieta() {
   if (c.type === 'seg7' || c.type === 'seg7x3') h += ` <label>tipo <select data-k="anode"><option value="0" ${o.anode ? '' : 'selected'}>catodo comune (${c.type === 'seg7' ? '5161AS' : '5361AS'})</option><option value="1" ${o.anode ? 'selected' : ''}>anodo comune (${c.type === 'seg7' ? '5161BS' : '5361BS'})</option></select></label>`;
   if (c.type === 'npn' || c.type === 'pnp') h += ` <label>β (hFE) <input data-k="beta" type="number" min="10" max="1000" value="${o.beta}" style="width:5em"></label>`;
   if (c.type === 'pot') h += ` <label>cursore <input data-pos type="range" min="0" max="100" value="${Math.round(o.pos * 100)}"></label>`;
-  if (c.type === 'encoder') h += ` <button class="small" data-enc="-1" title="Uno scatto antiorario (tasto ←)">◀ ↺</button><button class="small" data-enc="1" title="Uno scatto orario (tasto →)">↻ ▶</button> <span class="muted small">frecce ← → con l'encoder selezionato, rotella sulla manopola, clic = SW</span>`;
+  if (c.type === 'encoder') h += ` <button class="small" data-enc="-1" title="Uno scatto antiorario (tasto ←)">◀ ↺</button><button class="small" data-enc="1" title="Uno scatto orario (tasto →)">↻ ▶</button> <button class="small" data-encsw title="Tieni premuto: preme il pulsante SW della manopola">SW</button> <label title="Scatti al secondo, di continuo (come girare la manopola sempre alla stessa velocità)">treno <input type="number" data-treno min="1" max="50" step="1" value="${B.trenoF || 5}" style="width:4em"> Hz</label><button class="small" data-trenob title="Avvia o ferma il treno di impulsi (Maiusc = antiorario)">${B.treni && B.treni[c.id] ? '■ Ferma' : '▶ Avvia'}</button>`;
   if (c.type === 'buzzer') h += ` <label class="small"><input type="checkbox" data-suono ${B.suono && B.suono.has(c.id) ? 'checked' : ''}> suono</label>`;
-  if (c.type === 'button') h += ' <span class="muted small">tieni premuto il tasto nero</span>';
+  if (c.type === 'button') h += ` <label>tipo <select data-k="lat"><option value="0" ${o.lat ? '' : 'selected'}>pulsante (premuto finché lo tieni)</option><option value="1" ${o.lat ? 'selected' : ''}>interruttore (un clic chiude, un altro apre)</option></select></label>`;
   if (K.STRUMENTI.includes(c.type)) h += ' <button type="button" class="small" data-pannello>Pannello…</button> <span class="muted small">(anche con doppio clic sullo strumento)</span>';
   if (TIPI_BUS.includes(c.type)) h += busProprieta(c, esc);
   const q = B.ultimo && B.ultimo.res && B.ultimo.res.q.get(c.id);
@@ -1489,12 +1528,17 @@ function pannelloProprieta() {
     const k = inp.dataset.k;
     let v = inp.value;
     if (k === 'r' || k === 'c') { v = K.leggiValore(v); if (!(v > 0)) { inp.setCustomValidity('valore non valido'); inp.reportValidity(); return; } }
-    else if (k === 'span' || k === 'beta' || k === 'anode' || k === 'addr' || k === 'pullup') v = +v;
+    else if (k === 'span' || k === 'beta' || k === 'anode' || k === 'addr' || k === 'pullup' || k === 'lat') v = +v;
     modifica(bb => { const x = bb.comps.find(x => x.id === c.id); if (k === 'label') x.label = v; else x.opt[k] = v; });
   }));
   const sl = box.querySelector('[data-pos]');
   if (sl) sl.addEventListener('input', () => impostaPot(c, sl.value / 100));
   box.querySelectorAll('[data-enc]').forEach(b => b.addEventListener('click', () => scatto(c.id, +b.dataset.enc)));
+  const sw = box.querySelector('[data-encsw]'), swSu = on => { const e = B.enc[c.id] || [0, 0, 0]; B.enc[c.id] = [e[0], e[1], on ? 1 : 0]; aggiornaIngressi(); };
+  if (sw) { sw.addEventListener('pointerdown', () => swSu(true)); for (const t of ['pointerup', 'pointerleave', 'pointercancel']) sw.addEventListener(t, () => swSu(false)); }
+  const tf = box.querySelector('[data-treno]'), tb = box.querySelector('[data-trenob]');
+  if (tf) tf.addEventListener('change', () => { B.trenoF = Math.max(1, Math.min(50, +tf.value || 5)); if (B.treni && B.treni[c.id]) treno(c.id, B.trenoF, B.trenoDir || 1); });
+  if (tb) tb.addEventListener('click', e => { const on = B.treni && B.treni[c.id]; B.trenoDir = e.shiftKey ? -1 : 1; treno(c.id, on ? 0 : B.trenoF || 5, B.trenoDir); tb.textContent = on ? '▶ Avvia' : '■ Ferma'; });
   const pn = box.querySelector('[data-pannello]'); if (pn) pn.addEventListener('click', () => apriPannello(c.id));
   const su = box.querySelector('[data-suono]');
   if (su) su.addEventListener('change', () => { B.suono = B.suono || new Set(); if (su.checked) B.suono.add(c.id); else { B.suono.delete(c.id); if (typeof buzzStop === 'function') buzzStop('bb' + c.id); } });
@@ -1605,6 +1649,7 @@ function palette() {
       const su = e => {
         document.removeEventListener('pointermove', muovi); document.removeEventListener('pointerup', su);
         if (!trascina) { scegli(t); return; }
+        if (!B.caricato) { annullaComando(); senzaProgetto(true); return; }
         const r = $('#bb-svg').getBoundingClientRect();
         if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
           const svg = $('#bb-svg'), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
@@ -1620,6 +1665,7 @@ function palette() {
 function scegli(t) {
   annullaComando();
   if (B.filo) return;
+  if (!B.caricato) { senzaProgetto(true); return; }
   B.posa = t; B.posaRot = 0; $('#bb-svg').classList.add('posa');
   document.querySelectorAll('.pal-voce').forEach(x => x.classList.toggle('on', x.dataset.tipo === t));
   sagomaPosa();
@@ -1698,7 +1744,7 @@ function monta() {
   btn('#bb-rivedi-tour', () => { $('#bb-aiuto').close(); if (window.SVlayout) SVlayout.tour(); });
   btn('#bb-grande', () => { $('#pane-breadboard').classList.toggle('bb-grande'); setTimeout(adatta, 30); });
   // i circuiti degli esempi del menu «＋ Da esempio…» (public/esempi): qui solo il circuito, sul banco del progetto aperto
-  fetch('esempi/elenco.json?v=20261216-1637').then(r => r.json()).then(el => {
+  fetch('esempi/elenco.json?v=20261222-0805').then(r => r.json()).then(el => {
     const g = $('#bb-esempi-circ');
     for (const x of el) { const o = document.createElement('option'); o.value = 'es:' + x.id; o.textContent = x.nome; o.title = x.descr; g.append(o); }
   }).catch(() => {});
@@ -1707,7 +1753,7 @@ function monta() {
     if (!v) return;
     let x;
     if (v.startsWith('es:')) {
-      try { const j = await (await fetch(`esempi/${encodeURIComponent(v.slice(3))}.json?v=20261216-1637`)).json(); x = K.pulisciBreadboard(JSON.parse(j.files['.breadboard.json'])); }
+      try { const j = await (await fetch(`esempi/${encodeURIComponent(v.slice(3))}.json?v=20261222-0805`)).json(); x = K.pulisciBreadboard(JSON.parse(j.files['.breadboard.json'])); }
       catch { alert('Non riesco a leggere il circuito dell\'esempio (sei offline?).'); return; }
     } else x = K.esempioCronometro(v === '1k5' ? 1500 : 15000);
     if (K.haCircuito(B.bb) && !confirm('Sostituisco il circuito della breadboard con l\'esempio? (Puoi tornare indietro con Annulla.)')) return;
@@ -1731,11 +1777,11 @@ monta();
 // per le prove (strumenti/prova-breadboard-browser.mjs) e per la console
 // posto libero sul banco per un componente messo dallo schema (punto K): sotto la Nucleo e le breadboard,
 // lontano dai fori (così non si collega per sbaglio); i collegamenti li fanno i fili tirati nello schema
-function postoLibero(tipo) {
+function postoLibero(tipo, bb = B.bb) {
   const y0 = Math.max(K.NUCLEO.y + K.NUCLEO.h, K.BB.w ? K.BB.y + K.BB.h : 0) + 8;
   const occupato = (x0, y0_, x1, y1) => (B.ingombri || []).some(r => r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0_) ||
-    B.bb.comps.some(c => K.piediniXY(c).some(p => p.x >= x0 && p.x <= x1 && p.y >= y0_ && p.y <= y1)) ||
-    B.bb.wires.some(w => w.p.some(q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0_ && q[1] <= y1));
+    bb.comps.some(c => K.piediniXY(c).some(p => p.x >= x0 && p.x <= x1 && p.y >= y0_ && p.y <= y1)) ||
+    bb.wires.some(w => w.p.some(q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0_ && q[1] <= y1));
   const finto = { id: '_', type: tipo, x: 0, y: 0, rot: 0, opt: Object.fromEntries(K.OPZIONI[tipo].map(([k, v]) => [k, v])) };
   const pp = K.piediniXY(finto), w = Math.max(4, ...pp.map(p => p.x)) + 4;
   for (let y = y0; y < y0 + 200; y += 10) for (let x = 0; x < 200; x += 2) {
@@ -1743,4 +1789,4 @@ function postoLibero(tipo) {
   }
   return [0, y0];
 }
-Object.assign(B, { aggiungi, postoLibero, elimina, copia, incolla, annulla, ripeti, adatta, zoom, scegli, sagomaPosa, duplica: () => { copia(); incolla(); }, impostaSensore, BUS, togliAngolo: () => { if (!B.filo) return; if (B.filo.pts.length > 1) { B.filo.pts.pop(); disegnaFiloInCorso(); } else annullaComando(); }, apriPannello, chiudiPannello, tracciaOsc, letturaDMM, lettura: letturaDisplay, premi, scatto, esportaPNG, impostaPot, modifica, K, ruotaSel, percorso, coloreAuto, impostaModo, annullaComando, controllaAggancio, seleziona: ids => { B.sel = new Set(ids); disegnaSelezione(); } });
+Object.assign(B, { senzaProgetto, SENSORI, proprieta: pannelloProprieta, nuovaEtichetta, treno, testoLCD, aggiungi, postoLibero, elimina, copia, incolla, annulla, ripeti, adatta, zoom, scegli, sagomaPosa, duplica: () => { copia(); incolla(); }, impostaSensore, BUS, togliAngolo: () => { if (!B.filo) return; if (B.filo.pts.length > 1) { B.filo.pts.pop(); disegnaFiloInCorso(); } else annullaComando(); }, apriPannello, chiudiPannello, tracciaOsc, letturaDMM, lettura: letturaDisplay, premi, scatto, esportaPNG, impostaPot, modifica, K, ruotaSel, percorso, coloreAuto, impostaModo, annullaComando, controllaAggancio, seleziona: ids => { B.sel = new Set(ids); disegnaSelezione(); } });

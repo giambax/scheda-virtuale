@@ -208,7 +208,7 @@ $('#btn-nuovo').addEventListener('click', async () => {
   showTab('code');
 });
 // progetti d'esempio (public/esempi, strumenti/crea-esempi.py): codice + circuito già collegato
-fetch('esempi/elenco.json?v=20261216-1637').then(r => r.json()).then(el => {
+fetch('esempi/elenco.json?v=20261222-0805').then(r => r.json()).then(el => {
   const sel = $('#sel-esempio');
   for (const e of el) { const o = document.createElement('option'); o.value = e.id; o.textContent = e.nome; o.title = e.descr; sel.append(o); }
 }).catch(() => {});

@@ -1,370 +1,469 @@
-// schema.js — vista "Schema" (tappa C, come in Multisim): lo stesso circuito della breadboard in simboli
-// IEC (europei, come a scuola), sempre sincronizzato. I simboli si dispongono da soli dalla netlist
-// (Nucleo a sinistra, poi i componenti per distanza dai pin) e si possono spostare e ruotare a mano:
-// le posizioni stanno nel file della breadboard ("schema"), quindi si salvano, si sincronizzano e
-// viaggiano nei link. GND, 5V e 3V3 si disegnano con il loro simbolo vicino a ogni piedino (niente fili
-// lunghi); gli altri nodi con fili a 90° (albero minimo tra i piedini). Esportabile in PNG.
-// Punto K (25/11/2026, come Multisim): i simboli di massa e alimentazione si spostano (resta il filo al
-// piedino), i fili si spostano e si piegano trascinandone un tratto e si colorano (colori della breadboard o
-// scelti a mano: "schemaFili" e "schemaColori" nel file della breadboard); dalla palette si mettono componenti
-// anche qui (sul banco vanno in un posto libero, fuori dai fori) e con lo strumento Filo (W) si collegano i
-// piedini: ogni filo dello schema diventa un filo vero sulla breadboard, così il circuito si può fare tutto da qui.
-// Usa BB e BB.K (breadboard.js / circuito.js), esc di app.js.
+// schema.js — vista "Schema": un editor di schemi elettrici come Proteus/Multisim (21/12/2026, richiesta di Nicolò).
+// Si può fare il circuito tutto da qui, senza passare dalla breadboard: clic su un piedino e clic su un altro = filo
+// (niente strumenti da scegliere), clic su un filo mentre se ne tira uno = nodo, doppio clic su un filo = nodo,
+// Maiusc+clic su un nodo lo toglie (i fili si riuniscono). Fili a 90° che escono nel verso del piedino e girano
+// intorno ai simboli e alla scheda; il tratto di mezzo si trascina. Clic sceglie, trascinare sposta, R ruota,
+// Canc elimina con i fili; rotella = zoom sul puntatore, trascinare sul vuoto = sposta la vista. Tutto anche
+// mentre il programma gira: LED che si accendono, pulsanti da premere col mouse, encoder, LCD con i caratteri.
+// Il circuito elettrico resta uno solo (quello della breadboard, risolto da circuito.js): ogni modifica fatta qui
+// diventa fili veri sulla breadboard (schema-modello.js › riconcilia) e ogni modifica della breadboard compare qui
+// (allinea). Dati nel file della breadboard: "schema" (posizioni) e "sch" (nodi e fili), quindi si salvano, si
+// sincronizzano e vanno nei link; i circuiti vecchi si aprono come prima (lo schema si ricava da solo).
+// Usa BB e BB.K (breadboard.js / circuito.js), pinInfo, S ed esc di app.js.
+import * as M from './schema-modello.js?v=20261222-0805';
 const B = window.BB, K = B.K;
-const U = 10;                          // pixel per unità di griglia
+const U = 10;                          // pixel per unità di griglia (un'unità = un passo dei piedini)
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
-const SC = { vista: { x: -4, y: -6, w: 120, h: 70 }, sel: null, selFilo: null, drag: null, sporco: true, fatto: false, modo: 'sel', filoDa: null, tmp: {} };
+const SC = { vista: { x: -40, y: -10, w: 120, h: 80 }, sel: new Set(), drag: null, filo: null, posaAlim: null, fatto: false, proj: undefined, auto: {}, autoSch: null, cache: new Map(), pos: {}, sch: M.vuoto(), r: null, mouse: null, dita: new Map(), msg: '', temp: false };
+const nid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const opzioni = t => Object.fromEntries(K.OPZIONI[t].map(([k, d]) => [k, d]));
+const CON_SCHERMO = ['lcdpar', 'lcd16x2', 'oled', 'oledspi', 'seg7', 'seg7x3'];   // ruotano di 180° (lo schermo resta dritto)
 
 // ------------------------------------------------------------------
-// Simboli: piedini [funzione, dx, dy] (unità) e disegno (px), a rotazione 0
-const L = (x1, y1, x2, y2, w = 1.6) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="currentColor" stroke-width="${w}" stroke-linecap="round"/>`;
-const freccia = (x1, y1, x2, y2) => { const a = Math.atan2(y2 - y1, x2 - x1), h = 4; return L(x1, y1, x2, y2, 1.2) + `<path d="M${x2} ${y2} L${x2 - h * Math.cos(a - .5)} ${y2 - h * Math.sin(a - .5)} L${x2 - h * Math.cos(a + .5)} ${y2 - h * Math.sin(a + .5)} Z" fill="currentColor"/>`; };
-const T = (x, y, t, a = 'middle', fs = 7) => `<text x="${x}" y="${y}" font-size="${fs}" text-anchor="${a}" fill="currentColor" stroke="none" font-family="ui-monospace, Menlo, monospace">${esc(t)}</text>`;
-const scatola = (w, h, nome, sx, dx, passo = 2) => {   // blocco con piedini a sinistra (sx) e a destra (dx)
-  const H = Math.max(sx.length, dx.length) * passo + 2;
-  let s = `<rect x="${-w / 2 * U}" y="${-U}" width="${w * U}" height="${H * U}" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` + T(0, -U - 4, nome, 'middle', 8);
-  const y = i => i * passo + 1;
-  sx.forEach(([f, t], i) => { s += L(-w / 2 * U - U, y(i) * U, -w / 2 * U, y(i) * U) + T(-w / 2 * U + 3, y(i) * U + 2.5, t, 'start'); });
-  dx.forEach(([f, t], i) => { s += L(w / 2 * U, y(i) * U, w / 2 * U + U, y(i) * U) + T(w / 2 * U - 3, y(i) * U + 2.5, t, 'end'); });
-  return { pins: [...sx.map(([f], i) => [f, -w / 2 - 1, y(i)]), ...dx.map(([f], i) => [f, w / 2 + 1, y(i)])], svg: s, scritte: true };
-};
-function simbolo(c) {
-  const o = c.opt || {};
+// Simboli (IEC, come a scuola). Disegno in pixel a rotazione 0; le scritte a parte, sempre dritte.
+const L = (x1, y1, x2, y2, w = 1.6) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--sch-bordo)" stroke-width="${w}" stroke-linecap="round"/>`;
+const corpo = (x, y, w, h, rx = 0) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.6"/>`;
+const freccia = (x1, y1, x2, y2) => { const a = Math.atan2(y2 - y1, x2 - x1), p = (d, s) => [x2 - 5 * Math.cos(a + s * d), y2 - 5 * Math.sin(a + s * d)]; const [ax, ay] = p(0.45, 1), [bx, by] = p(0.45, -1); return L(x1, y1, x2, y2, 1.1) + `<path d="M${x2} ${y2} L${ax.toFixed(1)} ${ay.toFixed(1)} L${bx.toFixed(1)} ${by.toFixed(1)} Z" fill="var(--sch-bordo)"/>`; };
+const gambi = (a, b, y = 0) => L(-3 * U, y, -a, y) + L(b, y, 3 * U, y);
+function grafica(c) {
+  const o = c.opt || {}, id = c.id;
   switch (c.type) {
-    case 'res': case 'jumper':
-      if (c.type === 'jumper') return { pins: [['1', -1, 0], ['2', 1, 0]], svg: L(-U, 0, U, 0) };
-      return { pins: [['1', -2, 0], ['2', 2, 0]], svg: L(-2 * U, 0, -12, 0) + L(12, 0, 2 * U, 0) + `<rect x="-12" y="-4.5" width="24" height="9" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` };
-    case 'pot': return { pins: [['1', -2, 0], ['3', 2, 0], ['W', 0, -2]], svg: L(-2 * U, 0, -12, 0) + L(12, 0, 2 * U, 0) + `<rect x="-12" y="-4.5" width="24" height="9" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` + freccia(0, -2 * U, 0, -6) };
-    case 'cap': return { pins: [['1', -2, 0], ['2', 2, 0]], svg: L(-2 * U, 0, -3, 0) + L(3, 0, 2 * U, 0) + L(-3, -8, -3, 8, 2.2) + L(3, -8, 3, 8, 2.2) + (o.c >= 1e-6 ? T(-8, -6, '+') : '') };
+    case 'res': return gambi(12, 12) + corpo(-12, -4.5, 24, 9);
+    case 'jumper': return L(-3 * U, 0, 3 * U, 0);
+    case 'pot': return gambi(12, 12) + corpo(-12, -4.5, 24, 9) + freccia(0, -3 * U, 0, -6);
+    case 'cap': return gambi(3, 3) + L(-3, -8, -3, 8, 2.2) + L(3, -8, 3, 8, 2.2);
     case 'led': case 'diode': {
-      let s = L(-2 * U, 0, -6, 0) + L(6, 0, 2 * U, 0) + `<path d="M-6 -7 L-6 7 L6 0 Z" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>` + L(6, -7, 6, 7, 1.8);
-      if (c.type === 'led') s += freccia(0, -8, 7, -15) + freccia(4, -6, 11, -13);
-      return { pins: [['A', -2, 0], ['K', 2, 0]], svg: s };
+      let s = (c.type === 'led' ? `<circle data-sled="${id}" r="11" fill="${K.LED_COL[o.color || 'red'][0]}" opacity="0" filter="url(#sch-bagliore)"/>` : '') + gambi(6, 6) + `<path d="M-6 -7 L-6 7 L6 0 Z" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.6" stroke-linejoin="round"/>` + L(6, -7, 6, 7, 1.8);
+      if (c.type === 'led') s += freccia(0, -9, 7, -16) + freccia(5, -7, 12, -14);
+      return s;
     }
-    case 'button': return { pins: [['1', -2, 0], ['2', 2, 0]], svg: L(-2 * U, 0, -8, 0) + L(8, 0, 2 * U, 0) + L(-8, 0, 7, -6) + `<circle cx="-8" cy="0" r="1.6" fill="currentColor"/><circle cx="8" cy="0" r="1.6" fill="currentColor"/>` + L(0, -3, 0, -9, 1.2) + L(-4, -9, 4, -9, 1.2) };
+    case 'button': return gambi(8, 8) + `<circle cx="-8" r="1.8" fill="var(--sch-bordo)"/><circle cx="8" r="1.8" fill="var(--sch-bordo)"/>` +
+      `<g data-sbtn="${id}" data-stato="0"><g class="aperto">${L(-8, 0, 7, -7)}${L(0, -4, 0, -10, 1.2)}${L(-4, -10, 4, -10, 1.2)}</g><g class="chiuso" display="none">${L(-8, 0, 8, -1.5)}${L(0, -1, 0, -7, 1.2)}${L(-4, -7, 4, -7, 1.2)}</g></g>`;
     case 'npn': case 'pnp': {
-      let s = `<circle cx="4" cy="0" r="11" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.4"/>` + L(-2 * U, 0, -1, 0) + L(-1, -7, -1, 7, 2.2) + L(-1, -3, 10, -2 * U + 2) + L(10, -2 * U + 2, 10, -2 * U) ;
-      s += c.type === 'npn' ? freccia(-1, 3, 10, 2 * U - 2) + L(10, 2 * U - 2, 10, 2 * U) : freccia(10, 2 * U - 2, 0, 4) + L(-1, 3, 10, 2 * U - 2) + L(10, 2 * U - 2, 10, 2 * U);
-      return { pins: [['B', -2, 0], ['C', 1, -2], ['E', 1, 2]], svg: s };
+      let s = `<circle cx="4" r="12" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.4"/>` + L(-3 * U, 0, -1, 0) + L(-1, -7, -1, 7, 2.2) + L(-1, -3, 10, -12) + L(10, -12, 10, -3 * U);
+      s += c.type === 'npn' ? freccia(-1, 3, 10, 12) + L(10, 12, 10, 3 * U) : freccia(10, 12, 0, 4) + L(-1, 3, 10, 12) + L(10, 12, 10, 3 * U);
+      return s;
     }
-    case 'buzzer': return { pins: [['+', -2, 0], ['-', 2, 0]], svg: L(-2 * U, 0, -8, 0) + L(8, 0, 2 * U, 0) + `<path d="M-8 -6 L8 -6 L8 4 A8 8 0 0 1 -8 4 Z" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.5"/>` + T(-12, -6, '+') };
-    case 'motor': return { pins: [['1', -2, 0], ['2', 2, 0]], svg: L(-2 * U, 0, -9, 0) + L(9, 0, 2 * U, 0) + `<circle r="9" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` + T(0, 3.5, 'M', 'middle', 10) };
-    case 'servo': return scatola(5, 6, 'SERVO', [['GND', 'GND'], ['+', '+'], ['S', 'S']], []);
-    case 'encoder': return scatola(5, 10, 'KY-040', [['CLK', 'CLK'], ['DT', 'DT'], ['SW', 'SW'], ['+', '+'], ['GND', 'GND']], []);
-    // dispositivi I2C/SPI e sensori (punto L): blocchi con i piedini del modulo, l'indirizzo I2C nel nome
-    case 'lcd16x2': case 'oled': case 'lm75': case 'mpu6050': case 'eeprom': case 'eeprom256': {
-      const nome = { lcd16x2: 'LCD 16x2', oled: 'SSD1306', lm75: 'LM75', mpu6050: 'MPU6050', eeprom: '24C02', eeprom256: '24LC256' }[c.type];
-      return scatola(6, 8, `${nome} 0x${(o.addr || 0).toString(16).toUpperCase()}`, [['SDA', 'SDA'], ['SCL', 'SCL']], [['VCC', 'VCC'], ['GND', 'GND']]);
-    }
-    case 'lcdpar': return scatola(6, 14, 'LCD 16x2 parallelo', [['RS', 'RS'], ['RW', 'RW'], ['E', 'E'], ['D4', 'D4'], ['D5', 'D5'], ['D6', 'D6'], ['D7', 'D7']], [['VDD', 'VDD'], ['VSS', 'VSS'], ['V0', 'V0'], ['A', 'A'], ['K', 'K']]);
-    case 'oledspi': return scatola(6, 14, 'SSD1306 SPI', [['D0', 'SCK'], ['D1', 'MOSI'], ['CS', 'CS'], ['DC', 'DC'], ['RES', 'RES']], [['VCC', 'VCC'], ['GND', 'GND']]);
-    case 'hcsr04': return scatola(6, 8, 'HC-SR04', [['Trig', 'TRIG'], ['Echo', 'ECHO']], [['VCC', 'VCC'], ['GND', 'GND']]);
-    case 'seg7': return scatola(6, 18, `${o.anode == 1 ? 'AC' : 'CC'} 5161`, K.SEGS.map(s => [s, s.toUpperCase()]), [['com', o.anode == 1 ? 'COM+' : 'COM−']]);
-    case 'seg7x3': return scatola(6, 18, `${o.anode == 1 ? 'AC' : 'CC'} 5361`, K.SEGS.map(s => [s, s.toUpperCase()]), [['d1', 'DIG1'], ['d2', 'DIG2'], ['d3', 'DIG3']]);
-    case 'dmm': return { pins: [['V', -2, 0], ['COM', 2, 0], ...(o.modo === 'A' ? [['A', 0, -2]] : [])], svg: L(-2 * U, 0, -10, 0) + L(10, 0, 2 * U, 0) + `<circle r="10" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` + T(0, 4, o.modo === 'Ω' ? 'Ω' : o.modo, 'middle', 11) + (o.modo === 'A' ? L(0, -2 * U, 0, -10) : '') };
-    case 'scope': return scatola(6, 6, 'OSC', [['A', 'A'], ['B', 'B'], ['GND', '⏚']], []);
-    case 'gen': return { pins: [['+', 0, -3], ['COM', 0, 3]], svg: L(0, -3 * U, 0, -10) + L(0, 10, 0, 3 * U) + `<circle r="10" fill="var(--sch-fondo)" stroke="currentColor" stroke-width="1.6"/>` + `<path d="M-6 0 C-3 -7 0 -7 0 0 C0 7 3 7 6 0" fill="none" stroke="currentColor" stroke-width="1.4"/>` + T(5, -14, '+', 'start') };
-    case 'psu': return { pins: [['+', 0, -3], ['-', 0, 3]], svg: L(0, -3 * U, 0, -4) + L(0, 4, 0, 3 * U) + L(-10, -4, 10, -4, 2) + L(-5, 4, 5, 4, 3.4) + T(8, -10, '+', 'start') + T(12, 3, `${o.v} V`, 'start') };
+    case 'buzzer': return gambi(8, 8) + `<path d="M-8 -6 L8 -6 L8 4 A8 8 0 0 1 -8 4 Z" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.5"/>` + `<circle data-sbuz="${id}" r="14" fill="none" stroke="var(--sch-bordo)" stroke-dasharray="2 3" opacity="0"/>`;
+    case 'motor': return gambi(11, 11) + `<circle r="11" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.6"/>`;
+    case 'dmm': return L(-4 * U, 0, -12, 0) + L(12, 0, 4 * U, 0) + `<circle r="12" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.6"/>` + (o.modo === 'A' ? L(0, 12, 0, 4 * U) : '');
+    case 'gen': return L(0, -3 * U, 0, -12) + L(0, 12, 0, 3 * U) + `<circle r="12" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1.6"/><path d="M-7 0 C-3.5 -8 0 -8 0 0 C0 8 3.5 8 7 0" fill="none" stroke="var(--sch-bordo)" stroke-width="1.4"/>`;
+    case 'psu': return L(0, -3 * U, 0, -4) + L(0, 4, 0, 3 * U) + L(-11, -4, 11, -4, 2) + L(-6, 4, 6, 4, 3.6);
   }
-  return { pins: [], svg: '' };
+  // blocchi: corpo, piedini con trattino e pallino
+  const f = M.formaPiena(c), [x0, y0, x1, y1] = f.corpo;
+  let s = corpo(x0 * U, y0 * U, (x1 - x0) * U, (y1 - y0) * U, 2);
+  for (const [, dx, dy] of f.pins) { const e = dx < 0 ? x0 : x1; s += L(e * U, dy * U, dx * U, dy * U) + `<circle cx="${dx * U}" cy="${dy * U}" r="1.8" fill="var(--sch-blocco)" stroke="var(--sch-bordo)" stroke-width="1"/>`; }
+  if (c.type === 'encoder') s += `<g transform="translate(${(x0 + x1) / 2 * U + 8} ${(y0 + y1) / 2 * U})"><circle r="9" fill="var(--sch-carta)" stroke="var(--sch-bordo)" stroke-width="1.4"/><line data-senc="${id}" x1="0" y1="0" x2="0" y2="-8" stroke="var(--sch-bordo)" stroke-width="2" stroke-linecap="round"/></g>`;
+  return s;
 }
-// blocco della Nucleo: solo i pin usati dal circuito
-function simboloNucleo(pins) {
-  const r = scatola(10, 0, 'NUCLEO-F401RE', [], pins.map(p => [p, p + (K.ARDUINO[p] ? ' ' + K.ARDUINO[p] : '')]), 5);
-  return r;
-}
-const ruota = (x, y, r) => [[x, y], [-y, x], [-x, -y], [y, -x]][r & 3];
-
-// ------------------------------------------------------------------
-// Dalla netlist: simboli, posizioni (automatiche se mancano), fili
-function costruisci() {
-  const net = K.netlist(B.bb), nodi = net.nodi;
-  const usati = new Set(net.comps.flatMap(cc => cc.pins.map(p => p.nodo)));
-  const pinsMcu = [...new Set(nodi.filter(n => usati.has(n.i)).flatMap(n => n.pins))].sort();
-  const items = [];
-  const nuc = simboloNucleo(pinsMcu);
-  items.push({ id: 'nucleo', sym: nuc, fun: p => p, label: '' });
-  for (const cc of net.comps) if (!K.tavola(cc.c)) items.push({ id: cc.c.id, c: cc.c, sym: simbolo(cc.c), cc, label: cc.c.label || '' });
-  // nodo di ogni piedino del simbolo
-  const nodoDi = (it, f) => {
-    if (it.id === 'nucleo') { const n = nodi.find(n => n.pins.includes(f)); return n ? n.i : -1; }
-    const p = it.cc.pins.find(p => p.f === f || p.n === f);
-    return p ? p.nodo : -1;
-  };
-  // disposizione automatica: colonne per distanza (in nodi) dai pin della scheda
-  const sch = B.bb.schema || {};
-  const pos = {};
-  const alim = n => nodi[n] && nodi[n].alim.length > 0;
-  const livello = new Map([['nucleo', 0]]);
-  let fronte = new Set(nodi.filter(n => n.pins.length).map(n => n.i)), lv = 1, resto = items.filter(it => it.id !== 'nucleo');
-  while (resto.length && lv < 12) {
-    const qui = resto.filter(it => it.sym.pins.some(([f]) => fronte.has(nodoDi(it, f))));
-    if (!qui.length) break;
-    qui.forEach(it => livello.set(it.id, lv));
-    resto = resto.filter(it => !qui.includes(it));
-    fronte = new Set(qui.flatMap(it => it.sym.pins.map(([f]) => nodoDi(it, f)).filter(n => n >= 0 && !alim(n))));
-    lv++;
-  }
-  resto.forEach(it => livello.set(it.id, lv));
-  pos.nucleo = sch.nucleo || [0, 0, 0];
-  const yPin = {}, xPin = {};   // y e x dei piedini già messi, per nodo (baricentro)
-  const segna = it => { for (const [f, dx, dy] of it.sym.pins) { const n = nodoDi(it, f), [rx, ry] = ruota(dx, dy, pos[it.id][2]); if (n >= 0) { (yPin[n] = yPin[n] || []).push(pos[it.id][1] + ry); (xPin[n] = xPin[n] || []).push(pos[it.id][0] + rx); } } };
-  // verso migliore: il piedino che va verso la colonna di prima sta a sinistra (rotazione 0 o 2)
-  const verso = (it, x) => {
-    let best = 0, bc = Infinity;
-    for (const r of it.sym.scritte ? [0] : [0, 2]) {   // i blocchi con le scritte non si capovolgono (testo al rovescio)
-      let c = 0;
-      for (const [f, dx, dy] of it.sym.pins) { const n = nodoDi(it, f), xs = xPin[n]; if (!xs || alim(n)) continue; const [rx] = ruota(dx, dy, r); c += Math.abs(x + rx - xs.reduce((a, b) => a + b, 0) / xs.length); }
-      if (c < bc - 1e-9) { bc = c; best = r; }
-    }
-    return best;
-  };
-  segna(items[0]);
-  const colonne = new Map();
-  for (const it of items.slice(1)) { const l = livello.get(it.id); (colonne.get(l) || colonne.set(l, []).get(l)).push(it); }
-  for (const [l, col] of [...colonne.entries()].sort((a, b) => a[0] - b[0])) {
-    const media = it => { const ys = it.sym.pins.flatMap(([f]) => yPin[nodoDi(it, f)] || []); return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 1e9; };
-    col.sort((a, b) => media(a) - media(b));
-    let y = 0;
-    for (const it of col) {
-      const hs = it.sym.pins.map(p => p[2]), h0 = Math.min(0, ...hs), h1 = Math.max(0, ...hs);
-      const yv = Math.max(y - h0, Math.round(media(it) < 1e9 ? media(it) : y - h0));
-      const x = 16 + (l - 1) * 22;
-      pos[it.id] = sch[it.id] || [x, yv, verso(it, x)];
-      if (!sch[it.id]) y = yv + h1 + 5; else y = Math.max(y, pos[it.id][1] + h1 + 5);
-      segna(it);
-    }
-  }
-  // terminali di ogni nodo (posizione assoluta)
-  const term = new Map();
-  for (const it of items) for (const [f, dx, dy] of it.sym.pins) {
-    const n = nodoDi(it, f);
-    if (n < 0) continue;
-    const [rx, ry] = ruota(dx, dy, pos[it.id][2]);
-    (term.get(n) || term.set(n, []).get(n)).push({ x: pos[it.id][0] + rx, y: pos[it.id][1] + ry, it, f });
-  }
-  return { items, pos, term, nodi, net, nodoDi };
-}
-// percorso a 90° tra due terminali dello stesso nodo che non tocchi terminali o fili di altri nodi
-// (se no sembrerebbero collegati): si prova a L nei due versi, poi a Z con il tratto in mezzo spostato
-let tratti = [];   // [p, q, nodo] dei fili già messi
-function instrada(a, b, n, term, nodi) {
-  const A = [a.x, a.y], Bp = [b.x, b.y];
-  const altri = [];
-  for (const [m, ts] of term) if (m !== n && !nodi[m].alim.length) for (const t of ts) altri.push([t.x, t.y]);
-  const su = (p, q, r) => (p[0] === q[0] && r[0] === p[0] && r[1] >= Math.min(p[1], q[1]) && r[1] <= Math.max(p[1], q[1])) || (p[1] === q[1] && r[1] === p[1] && r[0] >= Math.min(p[0], q[0]) && r[0] <= Math.max(p[0], q[0]));
-  const sovrapposti = (p, q, r, t) => {   // due tratti sulla stessa retta che si sovrappongono
-    if (p[0] === q[0] && r[0] === t[0] && p[0] === r[0]) return Math.min(Math.max(p[1], q[1]), Math.max(r[1], t[1])) > Math.max(Math.min(p[1], q[1]), Math.min(r[1], t[1]));
-    if (p[1] === q[1] && r[1] === t[1] && p[1] === r[1]) return Math.min(Math.max(p[0], q[0]), Math.max(r[0], t[0])) > Math.max(Math.min(p[0], q[0]), Math.min(r[0], t[0]));
-    return false;
-  };
-  const costo = pts => {
-    let c = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const p = pts[i - 1], q = pts[i];
-      c += Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]);
-      for (const r of altri) if (su(p, q, r)) c += 1000;
-      for (const [r, t, m] of tratti) if (m !== n) { if (sovrapposti(p, q, r, t)) c += 500; if (su(p, q, r) || su(p, q, t)) c += 300; }
-    }
-    for (const r of pts.slice(1, -1)) for (const [x, y, m] of tratti) if (m !== n && (su(x, y, r))) c += 300;
-    return c + pts.length * 2;
-  };
-  const cand = [[A, [Bp[0], A[1]], Bp], [A, [A[0], Bp[1]], Bp]];
-  for (let d = 1; d <= 10; d++) for (const k of [d, -d]) {
-    const mx = Math.round((A[0] + Bp[0]) / 2) + k, my = Math.round((A[1] + Bp[1]) / 2) + k;
-    cand.push([A, [mx, A[1]], [mx, Bp[1]], Bp], [A, [A[0], my], [Bp[0], my], Bp]);
-  }
-  let best = null, bc = Infinity;
-  for (const c of cand) { const pts = c.filter((p, i) => i === 0 || p[0] !== c[i - 1][0] || p[1] !== c[i - 1][1]); const v = costo(pts); if (v < bc) { bc = v; best = pts; } }
-  return best;
-}
-// fili di un nodo: albero minimo (distanza "a 90°") tra i terminali, ogni lato a L
-function fili(ts) {
-  const out = [], dentro = [ts[0]], fuori = ts.slice(1);
-  while (fuori.length) {
-    let best = null;
-    for (const a of dentro) for (const b of fuori) { const d = Math.abs(a.x - b.x) + Math.abs(a.y - b.y); if (!best || d < best.d) best = { a, b, d }; }
-    out.push([best.a, best.b]);
-    dentro.push(best.b); fuori.splice(fuori.indexOf(best.b), 1);
+// scritte nel sistema del simbolo: [x, y, testo, ancora, grandezza, classe]
+function scritteLocali(c) {
+  const out = [], o = c.opt || {};
+  if (c.type === 'cap' && o.c >= 1e-6) out.push([-9, -7, '+', 'middle', 8]);
+  if (c.type === 'buzzer') out.push([-14, -6, '+', 'middle', 8]);
+  if (c.type === 'motor') out.push([0, 0, 'M', 'middle', 11]);
+  if (c.type === 'dmm') out.push([0, 0, o.modo === 'Ω' ? 'Ω' : o.modo, 'middle', 11]);
+  if (c.type === 'gen' || c.type === 'psu') out.push([9, -18, '+', 'middle', 8]);
+  const f = M.formaPiena(c);
+  if (f.blocco) {
+    const [x0, , x1] = f.corpo;
+    for (const [nome, dx, dy] of f.pins) out.push([(dx < 0 ? x0 + 0.5 : x1 - 0.5) * U, dy * U, nome === 'com' ? (o.anode == 1 ? 'COM+' : 'COM−') : nome.toUpperCase(), dx < 0 ? 'start' : 'end', 6.5, 'pin']);
   }
   return out;
 }
+const MOD_CHIP = { lcd16x2: 'LCD 16x2 I2C', lcdpar: 'LCD 16x2 parallelo', oled: 'SSD1306 I2C', oledspi: 'SSD1306 SPI', lm75: 'LM75', mpu6050: 'MPU6050', eeprom: '24C02', eeprom256: '24LC256', hcsr04: 'HC-SR04', encoder: 'KY-040', servo: 'SG90', scope: 'Oscilloscopio' };
+function valore(c) {
+  const o = c.opt || {};
+  switch (c.type) {
+    case 'res': return K.scriviValore(o.r); case 'pot': return K.scriviValore(o.r) + ` · ${Math.round(o.pos * 100)}%`;
+    case 'cap': return K.scriviValore(o.c, 'F'); case 'led': return K.LED_COL[o.color || 'red'][2];
+    case 'diode': return '1N4148'; case 'npn': return 'BC107'; case 'pnp': return 'BC212'; case 'button': return o.lat ? 'interruttore' : 'pulsante';
+    case 'buzzer': return 'buzzer'; case 'motor': return 'motore DC'; case 'jumper': return '';
+    case 'seg7': return `${o.anode == 1 ? 'AC' : 'CC'} 5161`; case 'seg7x3': return `${o.anode == 1 ? 'AC' : 'CC'} 5361`;
+    case 'psu': return `${o.v} V`; case 'gen': return 'generatore'; case 'dmm': return 'multimetro';
+  }
+  const m = MOD_CHIP[c.type] || K.TIPI[c.type].nome; return o.addr ? `${m} 0x${o.addr.toString(16).toUpperCase()}` : m;
+}
+const ruota = M.ruota;
+// testo dritto in un punto assoluto (px)
+const T = (x, y, t, a = 'middle', fs = 8, cls = '', extra = '') => `<text x="${x.toFixed(1)}" y="${(y + fs * 0.35).toFixed(1)}" font-size="${fs}" text-anchor="${a}" class="${cls}" fill="var(--sch-testo)" ${extra}>${esc(t)}</text>`;
+function scritte(c, p) {
+  let s = '';
+  for (const [x, y, t, a, fs, cls] of scritteLocali(c)) {
+    const [rx, ry] = ruota(x, y, p[2]); let an = a;
+    if (p[2] === 2) an = a === 'start' ? 'end' : a === 'end' ? 'start' : a; else if (p[2] & 1) an = 'middle';
+    s += T(p[0] * U + rx, p[1] * U + ry, t, an, fs, cls || '');
+  }
+  // riferimento sopra e valore sotto (di fianco se sopra e sotto ci sono piedini)
+  const q = M.ingombro(c, p), vert = [...M.terminali({ comps: [c] }, { [c.id]: p, U1: [-9999, -9999, 0] }).values()].filter(t => t.id === c.id);
+  const su = vert.some(t => t.dy < 0), giu = vert.some(t => t.dy > 0), v = valore(c), lab = c.label || '';
+  if (su && giu) { const dx = vert.some(t => t.dx > 0) ? -1 : 1, x = (dx > 0 ? q[2] + 0.6 : q[0] - 0.6) * U, y = (q[1] + q[3]) / 2 * U; s += T(x, y - 5, lab, dx > 0 ? 'start' : 'end', 8, 'sch-rif') + (v ? T(x, y + 6, v, dx > 0 ? 'start' : 'end', 7, 'sch-val', `data-sval="${c.id}"`) : ''); }
+  else {
+    const x = (q[0] + q[2]) / 2 * U, alto = q[1] - 0.7;
+    s += T(su ? x + 0.8 * U : x, alto * U, lab, su ? 'start' : 'middle', 8, 'sch-rif') + (v ? T(giu ? x + 0.8 * U : x, (q[3] + 0.8) * U, v, giu ? 'start' : 'middle', 7, 'sch-val', `data-sval="${c.id}"`) : '');
+  }
+  return s;
+}
+// schermi dentro i blocchi (dritti, al centro del blocco)
+function schermo(c, p) {
+  const q = M.ingombro(c, p), cx = (q[0] + q[2]) / 2 * U, cy = (q[1] + q[3]) / 2 * U, id = c.id;
+  if (c.type === 'lcdpar' || c.type === 'lcd16x2') return `<g transform="translate(${cx} ${cy})"><rect x="-86" y="-24" width="172" height="44" rx="3" fill="#101010"/><rect data-slcdf="${id}" x="-82" y="-20" width="164" height="36" rx="2" fill="#4a5a2a"/>` +
+    `<g data-slcd="${id}" font-family="ui-monospace, Menlo, monospace" font-size="15" fill="#13220a"><text x="-79" y="-5" textLength="158" lengthAdjust="spacingAndGlyphs"></text><text x="-79" y="12" textLength="158" lengthAdjust="spacingAndGlyphs"></text></g></g>`;
+  if (c.type === 'oled' || c.type === 'oledspi') return `<g transform="translate(${cx} ${cy})"><rect x="-50" y="-27" width="100" height="54" rx="3" fill="#050505"/><image data-soled="${id}" x="-48" y="-24" width="96" height="48" preserveAspectRatio="none" style="image-rendering:pixelated"/></g>`;
+  if (c.type === 'seg7' || c.type === 'seg7x3') { const n = c.type === 'seg7' ? 1 : 3; let s = `<g transform="translate(${cx} ${cy})"><rect x="${-n * 13 - 4}" y="-26" width="${n * 26 + 8}" height="52" rx="3" fill="#1a1a1a"/>`; for (let d = 0; d < n; d++) s += cifra(id, d, (d - (n - 1) / 2) * 26); return s + '</g>'; }
+  return '';
+}
+const SEG_PUNTI = { a: '-6,-20 6,-20 8,-18 6,-16 -6,-16 -8,-18', b: '9,-17 11,-15 10,-3 8,-1 6,-3 7,-15', c: '8,1 10,3 9,15 7,17 5,15 6,3', d: '-7,16 5,16 7,18 5,20 -7,20 -9,18', e: '-8,1 -6,3 -7,15 -9,17 -11,15 -10,3', f: '-7,-17 -5,-15 -6,-3 -8,-1 -10,-3 -9,-15', g: '-6,-2 6,-2 8,0 6,2 -6,2 -8,0' };
+const cifra = (id, d, x) => `<g transform="translate(${x} 0) skewX(-6)">${K.SEGS.slice(0, 7).map((s, j) => `<polygon data-sseg="${id}:${d * 8 + j}" points="${SEG_PUNTI[s]}" fill="#3a1414"/>`).join('')}<circle data-sseg="${id}:${d * 8 + 7}" cx="11" cy="19" r="2" fill="#3a1414"/></g>`;
+// il blocco della scheda: tutti i pin, nome STM32 e Arduino affiancati
+function bloccoU1(p, sel) {
+  const x = p[0] * U, y = p[1] * U, w = M.U1_W * U;
+  let s = `<g data-sch="U1" class="sch-sim${sel ? ' sch-sel' : ''}">` + corpo(x - w / 2, y - U, w, (M.U1_H + 1) * U, 2);
+  for (const [f, dx, dy] of M.U1_PINS) {
+    const px = x + dx * U, py = y + dy * U, e = x + Math.sign(dx) * w / 2, sig = M.segnaleU1(f), ard = K.ARDUINO[f];
+    s += L(e, py, px, py) + `<circle data-spin="${f}" class="sch-pin" cx="${px}" cy="${py}" r="2.8"/>`;
+    s += T(e - Math.sign(dx) * 4, py, sig + (ard ? ' · ' + ard : ''), dx < 0 ? 'start' : 'end', 7, 'pin');
+  }
+  const yb = y + (M.U1_DX.length * 2 + 4) * U;
+  s += T(x + w / 2 - 6, yb, 'STM32F401RE', 'end', 9, 'sch-rif') + T(x + w / 2 - 6, yb + 12, 'NUCLEO-F401RE', 'end', 7, 'sch-val');
+  return s + T(x, y - 2.3 * U, 'U1', 'middle', 8, 'sch-rif') + '</g>';
+}
+// simboli di massa (in giù) e di alimentazione (in su), con la punta nel punto del nodo
+function simboloAlim(id, n, sel) {
+  const x = n[0] * U, y = n[1] * U, s = n[2], c = `sch-alim${s === 'GND' ? '' : ' alto'}${sel ? ' sch-sel' : ''}`;
+  if (s === 'GND') return `<g data-sch="n:${id}" class="${c}">${L(x, y, x, y + U)}${L(x - 9, y + U, x + 9, y + U, 1.8)}${L(x - 6, y + U + 3.5, x + 6, y + U + 3.5, 1.6)}${L(x - 3, y + U + 7, x + 3, y + U + 7, 1.4)}</g>`;
+  return `<g data-sch="n:${id}" class="${c}">${L(x, y, x, y - U)}${L(x - 8, y - U, x + 8, y - U, 1.8)}${T(x, y - U - 7, s === '5V' ? '+5V' : '+3V3', 'middle', 7.5, 'sch-rif')}</g>`;
+}
+
+// ------------------------------------------------------------------
+// Dati: dalla breadboard alle posizioni e ai fili dello schema
+function deriva() {
+  if (SC.temp) return;     // durante un trascinamento valgono le posizioni provvisorie
+  const bb = B.bb;
+  if (SC.proj !== B.caricato) { SC.proj = B.caricato; SC.auto = {}; SC.autoSch = null; SC.cache = new Map(); SC.sel.clear(); SC.filo = null; SC.fatto = false; }
+  const salvato = bb.schema || {}, fisse = {}, comps = bb.comps.filter(c => !K.tavola(c));
+  for (const c of comps) { const v = salvato[c.id] || SC.auto[c.id]; if (v) fisse[c.id] = [v[0], v[1], v[2] || 0]; }
+  if (salvato.U1) fisse.U1 = [salvato.U1[0], salvato.U1[1], 0];
+  else if (salvato.nucleo) {   // schemi di prima: il blocco della scheda aveva i pin a destra in x + 6
+    const u = [salvato.nucleo[0] + 6 - M.U1_W / 2 - 1, salvato.nucleo[1], 0];
+    const tocca = q => comps.some(c => { if (!fisse[c.id]) return false; const k = M.ingombro(c, fisse[c.id]); return k[0] < q[2] + 2 && k[2] > q[0] - 2 && k[1] < q[3] + 2 && k[3] > q[1] - 2; });
+    while (tocca(M.ingombro('U1', u)) && u[0] > -400) u[0] -= 2;
+    fisse.U1 = u;
+  } else if (SC.auto.U1) fisse.U1 = SC.auto.U1;
+  const pos = M.disponi(bb, fisse);
+  for (const k of Object.keys(pos)) if (!salvato[k]) SC.auto[k] = pos[k];
+  let sch = bb.sch || SC.autoSch;
+  const term = M.terminali(bb, pos);
+  if (!sch || !M.inPari(bb, sch, term)) {
+    const primo = !sch; sch = M.allinea(bb, pos, sch);
+    if (primo && (bb.schemaFili || bb.schemaColori)) coloriVecchi(bb, sch, term);
+  }
+  if (!bb.sch) SC.autoSch = sch;
+  SC.pos = pos; SC.sch = sch;
+}
+// colori dei fili degli schemi di prima ("schemaFili": colore scelto a mano; "schemaColori": colori della breadboard)
+function coloriVecchi(bb, sch, term) {
+  const vecchio = r => r.startsWith('@U:') ? 'nucleo.' + M.segnaleU1(r.slice(3)) : r.replace(':', '.');
+  for (const f of sch.f) { const sf = bb.schemaFili || {}, v = sf[vecchio(f.a) + '~' + vecchio(f.b)] || sf[vecchio(f.b) + '~' + vecchio(f.a)]; if (v && v.col) f.col = v.col; }
+  if (bb.schemaColori) coloriBreadboard(bb, sch, term, true);
+}
+// i fili dello schema con il colore dei fili della breadboard dello stesso nodo
+function coloriBreadboard(bb, sch, term, soloVuoti = false) {
+  const net = K.netlist(bb), nodo = r => { const t = term.get(r); if (!t) return -1; if (t.id === 'U1') { const s = M.segnaleU1(t.f); return net.nodi.findIndex(n => n.pins.includes(s) || n.alim.includes(s)); } const p = M.piedinoXY(t); return p ? net.nodoDi(p.x, p.y) : -1; };
+  const col = new Map(); for (const w of bb.wires) for (const q of [w.p[0], w.p[w.p.length - 1]]) { const n = net.nodoDi(q[0], q[1]); if (n >= 0 && !col.has(n)) col.set(n, w.col); }
+  const u = M.gruppiSchema(bb, sch, term), perGruppo = new Map(); for (const [r] of term) { const n = nodo(r); if (col.has(n)) perGruppo.set(u.trova(r), col.get(n)); }
+  for (const f of sch.f) if (!(soloVuoti && f.col)) { const c = perGruppo.get(u.trova(f.a)); if (c) f.col = c; }
+}
+// una modifica dello schema: fn(bb, pos, sch) su copie; poi i fili della breadboard si adeguano (elettrica = true).
+// Se non si può (troppi fili, niente posto), non cambia niente e lo dice.
+function cambia(fn, elettrica = true) {
+  const bb = JSON.parse(JSON.stringify(B.bb)), pos = JSON.parse(JSON.stringify(SC.pos)), sch = M.copia(SC.sch);
+  if (fn(bb, pos, sch) === false) { disegna(); return false; }
+  for (const k of Object.keys(pos)) if (k !== 'U1' && !bb.comps.some(c => c.id === k)) delete pos[k];
+  if (bb.comps.length > K.MAX_COMP) { avviso(`Al massimo ${K.MAX_COMP} componenti.`); disegna(); return false; }
+  M.ripulisci(sch, M.terminali(bb, pos));
+  if (elettrica) { const e = M.riconcilia(bb, pos, sch, t => B.postoLibero(t, bb), nid); if (e) { avviso(e + ' Lo schema non è cambiato.'); disegna(); return false; } }
+  B.modifica(x => { x.comps = bb.comps; x.wires = bb.wires; x.schema = pos; x.sch = sch; delete x.schemaFili; delete x.schemaColori; });
+  return true;
+}
+function avviso(t) { SC.msg = t; clearTimeout(SC.msgT); SC.msgT = setTimeout(() => { SC.msg = ''; stato(); }, 6000); stato(); }
 
 // ------------------------------------------------------------------
 // Disegno
 function disegna() {
-  const svg = $('#sch-svg');
-  if (!svg) return;
-  SC.sporco = false;
-  const { items, pos, term, nodi, net } = costruisci();
-  SC.ultimo = { items, pos, term, nodi, net };
-  const sch = B.bb.schema || {}, sf = B.bb.schemaFili || {};
-  // colore di un nodo sulla breadboard (il primo filo che ci arriva), per "colori della breadboard"
-  const colNodo = new Map();
-  if (B.bb.schemaColori) for (const w of B.bb.wires) for (const q of [w.p[0], w.p[w.p.length - 1]]) { const n = net.nodoDi(q[0], q[1]); if (n >= 0 && !colNodo.has(n)) colNodo.set(n, w.col); }
-  const tinta = c => c && c !== K.COLORI_FILO[1] && c !== K.COLORI_FILO[7] ? ` style="stroke:${c}"` : '';   // nero e bianco: il colore del tratto (si vede sui due temi)
-  SC.fili = new Map();
+  const svg = $('#sch-svg'); if (!svg || !B.caricato) return;
+  deriva();
+  const bb = B.bb, pos = SC.pos, sch = SC.sch;
+  const r = M.instrada(bb, pos, sch, SC.cache); SC.cache = r.fili; SC.r = r;
   let s = '';
-  // fili prima dei simboli
-  const giunzioni = new Map();
-  tratti = [];
-  for (const [n, ts] of term) {
-    const nd = nodi[n];
-    if (nd.alim.length) {
-      // simbolo di alimentazione vicino a ogni piedino
-      // (si sposta trascinandolo: resta collegato al piedino con un filo a 90°; doppio clic lo riporta lì)
-      for (const t of ts) {
-        const gnd = nd.alim.includes('GND'), kg = 'g:' + t.it.id + ':' + t.f;
-        const P = SC.tmp[kg] || sch[kg] || [t.x, t.y + (gnd ? 1 : -1)], x = P[0] * U, y = P[1] * U;
-        const gambo = (t.x === P[0] || t.y === P[1] ? [[t.x, t.y], P] : [[t.x, t.y], [P[0], t.y], P]).map(q => q[0] * U + ',' + q[1] * U).join(' ');
-        const sel = SC.sel === kg ? ' sch-sel' : '', col = tinta(colNodo.get(n));
-        s += `<polyline class="sch-gambo" points="${gambo}"${col}/>`;
-        if (gnd) s += `<g class="sch-alim${sel}" data-sch="${kg}"><rect class="presa" x="${x - 9}" y="${y - 4}" width="18" height="13" fill="transparent"/>${L(x - 7, y, x + 7, y, 2)}${L(x - 4.5, y + 3, x + 4.5, y + 3)}${L(x - 2, y + 6, x + 2, y + 6)}</g>`;
-        else s += `<g class="sch-alim alto${sel}" data-sch="${kg}"><rect class="presa" x="${x - 9}" y="${y - 24}" width="18" height="26" fill="transparent"/><path d="M${x - 5} ${y} L${x + 5} ${y} L${x} ${y - 7} Z" fill="currentColor"/>${T(x, y - 10, nd.alim[0] === '5V' ? '+5V' : '+3V3')}</g>`;
-      }
-      continue;
-    }
-    if (ts.length < 2) { const t = ts[0]; s += `<circle cx="${t.x * U}" cy="${t.y * U}" r="2.4" fill="none" stroke="var(--sch-aperto)" stroke-width="1.2"><title>piedino non collegato</title></circle>`; continue; }
-    for (let [a, b] of fili(ts)) {
-      let k = chiaveFilo(a, b);
-      if (k.inv) [a, b] = [b, a];
-      k = k.k;
-      const man = sf[k] || {}, pts = SC.tmp[k] || (man.p ? segui(man.p, a, b) : instrada(a, b, n, term, nodi));
-      SC.fili.set(k, { pts, n });
-      tratti.push(...pts.slice(1).map((q, i) => [pts[i], q, n]));
-      s += `<polyline class="sch-filo${SC.selFilo === k ? ' sch-sel' : ''}" data-nodo="${n}" data-filo="${k}" points="${pts.map(q => q[0] * U + ',' + q[1] * U).join(' ')}"${tinta(man.col || colNodo.get(n))}/>`;
-      for (const q of [a, b]) { const k = q.x + ',' + q.y; giunzioni.set(k, (giunzioni.get(k) || 0) + 1); }
-    }
-    // etichetta del nodo (pin STM32) vicino al primo terminale
-    if (nd.pins.length) s += T(ts[0].x * U + 4, ts[0].y * U - 4, nd.pins[0], 'start', 6.5).replace('fill="currentColor"', 'fill="var(--sch-etichetta)"');
+  // fili sotto ai simboli
+  for (const f of sch.f) {
+    const p = r.fili.get(f.id), pts = p.map(q => q[0] * U + ',' + q[1] * U).join(' ');
+    s += `<polyline class="sch-filo${SC.sel.has('f:' + f.id) ? ' sch-sel' : ''}" data-filo="${f.id}" data-nodo="${esc(r.gruppo(f.a))}" points="${pts}"${f.col ? ` style="stroke:${f.col}"` : ''}/>`;
   }
-  for (const [k, n] of giunzioni) if (n >= 2) { const [x, y] = k.split(',').map(Number); s += `<circle cx="${x * U}" cy="${y * U}" r="2.6" fill="currentColor"/>`; }
-  for (const it of items) {
-    const [x, y, r] = pos[it.id];
-    const sel = SC.sel === it.id ? ' sch-sel' : '';
-    let lab = '';
-    if (it.c) {
-      let v = '';
-      if (it.c.type === 'res' || it.c.type === 'pot') v = K.scriviValore(it.c.opt.r).replace(' ', '');
-      if (it.c.type === 'cap') v = K.scriviValore(it.c.opt.c, 'F').replace(' ', '');
-      if (it.c.type === 'led') v = K.LED_COL[it.c.opt.color][2];
-      if (it.c.type === 'npn' || it.c.type === 'pnp') v = it.c.type === 'npn' ? 'BC107' : 'BC212';
-      // nei blocchi con le scritte il nome (U1) va sopra il titolo del blocco, non sopra il titolo
-      const dy = it.sym.scritte && !(r % 2) ? 3.2 : r % 2 ? 3 : 1.6;
-      lab = `<g class="sch-lab">${T(x * U, (y - dy) * U, it.label, 'middle', 8)}${v ? T(x * U, (y + (r % 2 ? 3.6 : 2.4)) * U, v, 'middle', 7) : ''}</g>`;
-    }
-    s += `<g class="sch-sim${sel}" data-sch="${it.id}" transform="translate(${x * U} ${y * U}) rotate(${r * 90})"><rect class="presa" x="-30" y="-30" width="60" height="60" fill="transparent"/>${it.sym.svg}</g>${lab}`;
+  for (const [x, y] of M.giunzioni(sch, r.fili, r.gruppo)) s += `<circle class="sch-giunz" cx="${x * U}" cy="${y * U}" r="3"/>`;
+  for (const [id, n] of Object.entries(sch.n)) {
+    if (n[2]) s += simboloAlim(id, n, SC.sel.has('n:' + id));
+    else s += `<circle data-sch="n:${id}" class="sch-nodo${SC.sel.has('n:' + id) ? ' sch-sel' : ''}" cx="${n[0] * U}" cy="${n[1] * U}" r="${sch.f.filter(f => f.a === '@N:' + id || f.b === '@N:' + id).length > 2 ? 3 : 2.2}"/>`;
   }
-  if (SC.filoDa) s += `<circle cx="${SC.filoDa.x * U}" cy="${SC.filoDa.y * U}" r="5" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  s += bloccoU1(pos.U1, SC.sel.has('c:U1'));
+  for (const c of bb.comps) {
+    if (K.tavola(c) || !pos[c.id]) continue;
+    const p = pos[c.id];
+    s += `<g data-sch="${c.id}" class="sch-sim${SC.sel.has('c:' + c.id) ? ' sch-sel' : ''}"><g transform="translate(${p[0] * U} ${p[1] * U}) rotate(${p[2] * 90})">${grafica(c)}</g>${schermo(c, p)}${scritte(c, p)}</g>`;
+  }
+  // selezione: un rettangolo tratteggiato
+  for (const k of SC.sel) {
+    if (!k.startsWith('c:')) continue;
+    const id = k.slice(2), c = bb.comps.find(c => c.id === id), q = id === 'U1' ? M.ingombro('U1', pos.U1) : c && pos[id] && M.ingombro(c, pos[id]);
+    if (q) s += `<rect class="sch-riquadro" x="${(q[0] - 1.4) * U}" y="${(q[1] - (id === 'U1' ? 3 : 1.8)) * U}" width="${(q[2] - q[0] + 2.8) * U}" height="${(q[3] - q[1] + (id === 'U1' ? 4.4 : 3.4)) * U}"/>`;
+  }
   $('#sch-disegno').innerHTML = s;
-  // area di presa grande quanto il simbolo
-  document.querySelectorAll('#sch-disegno [data-sch]').forEach(g => { try { const p = g.querySelector('.presa'); p.remove(); const b = g.getBBox(); g.insertAdjacentHTML('afterbegin', `<rect class="presa" x="${b.x - 3}" y="${b.y - 3}" width="${b.width + 6}" height="${b.height + 6}" fill="transparent"/>`); } catch {} });
-  if (!SC.fatto && $('#sch-svg').getBoundingClientRect().width > 50) { SC.fatto = true; adatta(); }
-  statoSchema(items);
-  const cs = $('#sch-colori');
-  if (cs) { cs.hidden = !SC.selFilo; const c = SC.selFilo && (sf[SC.selFilo] || {}).col; cs.querySelectorAll('[data-col]').forEach(b => b.classList.toggle('on', b.dataset.col === (c || ''))); }
-  $('#sch-colbb').classList.toggle('on', !!B.bb.schemaColori);
-  $('#sch-filo').classList.toggle('on', SC.modo === 'filo');
+  SC.vivo = new Map();
+  anteprima();
+  pannello();
+  vivo(performance.now(), true);
 }
-function statoSchema(items) {
-  let t;
-  if (SC.modo === 'filo') t = SC.filoDa ? `Filo da ${SC.filoDa.nome}: clicca il piedino d'arrivo (sul blocco della scheda: scegli il pin) · Esc annulla` : 'Filo (W): clicca un piedino, poi quello d\'arrivo: il filo si fa anche sulla breadboard · Esc per tornare a selezionare';
-  else if (B.posa) t = `${K.TIPI[B.posa].nome}: clicca nello schema dove metterlo (sulla breadboard va in un posto libero) · Esc annulla`;
-  else if (SC.selFilo) t = 'Filo: trascina un tratto per spostarlo (si piega da solo a 90°), colore qui sopra · doppio clic = percorso automatico';
-  else if (SC.sel && SC.sel.startsWith('g:')) t = 'Simbolo di massa / alimentazione: trascinalo dove vuoi (resta collegato) · doppio clic lo riporta al piedino';
-  else if (SC.sel) t = `${(items.find(i => i.id === SC.sel) || {}).label || 'Scheda'}: trascina per spostarlo, R ruota, Canc lo elimina · «Disponi» rimette tutto in automatico`;
-  else t = 'Lo schema segue la breadboard. Trascina simboli, masse e tratti di filo per spostarli, R ruota; W = filo; dalla palette si aggiungono componenti; rotella = zoom, trascina il fondo per spostare la vista.';
-  $('#sch-stato').textContent = t;
+// filo in corso: segue il mouse, già a 90° e intorno ai simboli
+const puntoDi = rif => M.capo(SC.sch, SC.r ? SC.r.term : M.terminali(B.bb, SC.pos), rif);
+function anteprima() {
+  const g = $('#sch-anteprima'); if (!g) return;
+  if (!SC.filo || !SC.mouse || !SC.r) { g.innerHTML = ''; return; }
+  const da = puntoDi(SC.filo.da); if (!da) { g.innerHTML = ''; return; }
+  const h = SC.bersaglio, a = h && h.rif ? puntoDi(h.rif) : h && h.tipo === 'filo' ? { x: h.q[0], y: h.q[1], dx: 0, dy: 0 } : { x: Math.round(SC.mouse[0]), y: Math.round(SC.mouse[1]), dx: 0, dy: 0 };
+  const p = SC.r.strade.cerca(da, a, SC.r.gruppo(SC.filo.da)) || M.pulisciPunti([[da.x, da.y], [a.x, da.y], [a.x, a.y]]);
+  const ok = !!(h && (h.rif || h.tipo === 'filo'));
+  g.innerHTML = `<polyline points="${p.map(q => q[0] * U + ',' + q[1] * U).join(' ')}" class="sch-filo-tmp${ok ? ' ok' : ''}"/><circle cx="${da.x * U}" cy="${da.y * U}" r="4.5" class="sch-capo"/>` + (ok ? `<circle cx="${a.x * U}" cy="${a.y * U}" r="5" class="sch-capo ok"/>` : '');
 }
-// fili a mano: chiave = i due piedini (in ordine), percorso salvato che segue i piedini se si spostano
-const idTerm = t => t.it.id + '.' + t.f;
-function chiaveFilo(a, b) { const x = idTerm(a), y = idTerm(b); return x <= y ? { k: x + '~' + y, inv: false } : { k: y + '~' + x, inv: true }; }
-function pulisciPunti(p) {
-  const s = p.filter((q, i) => i === 0 || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
-  return s.filter((q, i) => i === 0 || i === s.length - 1 || !((s[i - 1][0] === q[0] && q[0] === s[i + 1][0]) || (s[i - 1][1] === q[1] && q[1] === s[i + 1][1])));
-}
-function segui(p0, a, b) {
-  const p = p0.map(q => [...q]);
-  const sposta = (i, j, x, y) => { const q = p[i], v = p[j]; if (v && v !== q) { if (v[0] === q[0]) v[0] = x; else if (v[1] === q[1]) v[1] = y; } p[i] = [x, y]; };
-  sposta(0, 1, a.x, a.y);
-  sposta(p.length - 1, p.length - 2, b.x, b.y);
-  const out = [p[0]];
-  for (let i = 1; i < p.length; i++) { const q = out[out.length - 1], r = p[i]; if (q[0] !== r[0] && q[1] !== r[1]) out.push([r[0], q[1]]); out.push(r); }
-  return pulisciPunti(out);
-}
-// tratto i del percorso spostato a c (y se orizzontale, x se verticale): agli estremi si aggiunge un angolo
-function spostaTratto(p0, i, c) {
-  let p = p0.map(q => [...q]);
-  const orizz = p[i][1] === p[i + 1][1];
-  if (i === 0) { p.unshift([...p[0]]); i = 1; }
-  if (i + 1 === p.length - 1) p.push([...p[p.length - 1]]);
-  const k = orizz ? 1 : 0;
-  p[i][k] = c; p[i + 1][k] = c;
-  return pulisciPunti(p);
-}
-// piedini disegnati (anche quelli non collegati), per lo strumento Filo
-function piediniSchema() {
-  const out = [];
-  for (const it of SC.ultimo.items) {
-    const [x, y, r] = SC.ultimo.pos[it.id];
-    for (const [f, dx, dy] of it.sym.pins) { const [rx, ry] = ruota(dx, dy, r); out.push({ it, f, x: x + rx, y: y + ry, nome: it.id === 'nucleo' ? f : `${it.label || it.id} ${f}` }); }
+
+// ------------------------------------------------------------------
+// A ogni fotogramma (anche mentre si modifica): LED, pin della scheda, pulsanti, encoder, display, strumenti, avvisi
+const lum = i => i > 5e-5 ? Math.min(1, Math.pow(i / 0.004, 0.7)) : 0;
+function q1(sel) { let x = SC.vivo.get(sel); if (x === undefined || (x && !x.isConnected)) { x = $('#sch-disegno').querySelector(sel); SC.vivo.set(sel, x); } return x; }
+const attr = (x, k, v) => { if (x && x.getAttribute(k) !== v) x.setAttribute(k, v); };
+const inCorsa = () => typeof S !== 'undefined' && S.server && S.server.status === 'running' && S.server.project && S.server.project.id === B.proj;
+function vivo(now, forza = false) {
+  if (document.body.dataset.vista !== 'schema' || !SC.vivo) return;
+  if (!forza && now - (SC.ultimoVivo || 0) < 30) return;
+  SC.ultimoVivo = now;
+  const pub = B.pub, corsa = inCorsa();
+  const errati = new Set([...B.problemi.values()].filter(p => now - p.quando < 600 || p.cod === 'corto').map(p => p.comp).filter(Boolean));
+  for (const c of B.bb.comps) {
+    if (K.tavola(c)) continue;
+    const m = pub && pub.comp[c.id] || {}, g = q1(`[data-sch="${c.id}"]`);
+    if (g && g.classList.contains('sch-err') !== errati.has(c.id)) g.classList.toggle('sch-err', errati.has(c.id));
+    if (c.type === 'led') attr(q1(`[data-sled="${c.id}"]`), 'opacity', (lum(m.i || 0) * 0.85).toFixed(2));
+    else if (c.type === 'button') { const x = q1(`[data-sbtn="${c.id}"]`), on = B.premuti.has(c.id) ? '1' : '0'; if (x && x.dataset.stato !== on) { x.dataset.stato = on; x.querySelector('.aperto').setAttribute('display', on === '1' ? 'none' : 'inline'); x.querySelector('.chiuso').setAttribute('display', on === '1' ? 'inline' : 'none'); } }
+    else if (c.type === 'encoder') attr(q1(`[data-senc="${c.id}"]`), 'transform', `rotate(${((B.encPos && B.encPos[c.id]) || 0) * 18})`);
+    else if (c.type === 'buzzer') attr(q1(`[data-sbuz="${c.id}"]`), 'opacity', Math.abs(m.v || 0) > 1.5 ? '1' : '0');
+    else if (c.type === 'lcdpar' || c.type === 'lcd16x2') {
+      const st = B.BUS.dev.get(c.id), gl = q1(`[data-slcd="${c.id}"]`);
+      if (gl) { const r = B.testoLCD(st && st.lcd, now), t = gl.querySelectorAll('text'); for (let k = 0; k < 2; k++) if (t[k].textContent !== r[k]) t[k].textContent = r[k]; }
+      attr(q1(`[data-slcdf="${c.id}"]`), 'fill', st && st.lcd && st.lcd.luce ? '#9bd13a' : '#4a5a2a');
+    } else if (c.type === 'oled' || c.type === 'oledspi') { const src = document.querySelector(`#bb-svg [data-oled="${c.id}"]`), im = q1(`[data-soled="${c.id}"]`); if (src && im) attr(im, 'href', src.getAttribute('href') || ''); }
+    else if (c.type === 'seg7' || c.type === 'seg7x3') {
+      const nd = c.type === 'seg7' ? 1 : 3;
+      for (let j = 0; j < nd * 8; j++) { const b = lum(m['s' + j] || 0); attr(q1(`[data-sseg="${c.id}:${j}"]`), 'fill', b ? `rgb(${Math.round(70 + 185 * b)},${Math.round(20 + 40 * b)},${Math.round(20 + 30 * b)})` : '#3a1414'); }
+    }
+    // valore sotto il simbolo: le letture degli strumenti e dei sensori, la corrente dei LED
+    let v = null;
+    if (c.type === 'dmm') { const [a, u] = B.letturaDMM(c, m); v = `${a} ${u}`; }
+    else if (c.type === 'psu') v = `${(m.v ?? c.opt.v).toFixed(2).replace('.', ',')} V · ${Math.abs(m.i || 0).toFixed(3).replace('.', ',')} A`;
+    else if (c.type === 'lm75') v = `LM75 · ${String(c.opt.t).replace('.', ',')} °C`;
+    else if (c.type === 'hcsr04') v = `HC-SR04 · ${(c.opt.dist / 10).toFixed(1).replace('.', ',')} cm`;
+    else if (c.type === 'led') v = corsa && (m.i || 0) > 1e-4 ? `${K.LED_COL[c.opt.color || 'red'][2]} · ${((m.i || 0) * 1000).toFixed(1).replace('.', ',')} mA` : valore(c);
+    else if (c.type === 'pot') v = valore(c);
+    if (v !== null) { const x = q1(`[data-sval="${c.id}"]`); if (x && x.textContent !== v) x.textContent = v; }
   }
+  // pin della scheda: colore dallo stato (ingresso/uscita, alto/basso, funzione alternativa, analogico)
+  for (const [f] of M.U1_PINS) {
+    let st = 'off';
+    if (corsa && /^P[A-H]\d+$/.test(f) && typeof pinInfo === 'function') {
+      const i = pinInfo('ABCDEFGH'.indexOf(f[1]), +f.slice(2));
+      if (i) st = i.mode === 1 ? (i.level ? 'out1' : 'out0') : i.mode === 2 ? 'af' : i.mode === 3 ? 'an' : (i.level ? 'in1' : 'in0');
+    } else if (corsa && f !== 'GND' && f !== 'GND2' && !/^P/.test(f)) st = 'alim';
+    const x = q1(`[data-spin="${f}"]`); if (x && x.dataset.st !== st) x.dataset.st = st;
+  }
+  avvisi(now);
+  if (SC.hoverPin) stato();
+}
+// avvisi in basso: quelli del laboratorio (corti, correnti, ingressi flottanti, display) e qualche controllo dello schema
+function avvisi(now) {
+  const box = $('#sch-avvisi'); if (!box) return;
+  const t = [...new Set([...[...B.problemi.values()].filter(p => now - p.quando < 600 || p.cod === 'corto').map(p => p.testo), ...(B.BUS.problemi || []).map(p => p.testo), ...controlli()])];
+  const k = t.join('\n'); if (box.dataset.t === k) return;
+  box.dataset.t = k; box.replaceChildren(...t.map(x => { const d = document.createElement('div'); d.textContent = x; return d; })); box.hidden = !t.length;
+}
+function controlli() {
+  if (SC.ctrl && SC.ctrl.bb === B.bb && SC.ctrl.corsa === inCorsa()) return SC.ctrl.t;
+  const out = [], net = K.netlist(B.bb), comps = net.comps.filter(cc => !K.tavola(cc.c)), resist = ['res', 'pot'];
+  const su = n => comps.filter(cc => cc.pins.some(p => p.nodo === n));
+  for (const cc of comps) {
+    if (cc.c.type !== 'led') continue;
+    const [a, k] = ['A', 'K'].map(f => (cc.pins.find(p => p.n === f || p.f === f) || {}).nodo ?? -1);
+    if (a < 0 || k < 0) continue;
+    const pilotato = n => net.nodi[n].pins.length || net.nodi[n].alim.length;
+    if (pilotato(a) && pilotato(k) && !su(a).concat(su(k)).some(x => resist.includes(x.c.type))) out.push(`${cc.c.label || 'LED'}: manca la resistenza in serie (la corrente la limita solo il pin: sulla scheda vera il LED e il pin soffrono).`);
+  }
+  if (!inCorsa()) for (const n of net.nodi) {
+    if (n.pins.length !== 1 || n.alim.length) continue;
+    const c = su(n.i); if (c.length && c.every(x => x.c.type === 'button')) out.push(`${n.pins[0]}${K.ARDUINO[n.pins[0]] ? ' (' + K.ARDUINO[n.pins[0]] + ')' : ''}: c'è solo ${c.map(x => x.c.label).join(', ')}; con il pulsante aperto il pin resta flottante se non ha la resistenza di pull-up o pull-down (nel .ioc o sulla breadboard).`);
+  }
+  SC.ctrl = { bb: B.bb, corsa: inCorsa(), t: out };
   return out;
 }
-// punto della breadboard che corrisponde a un piedino dello schema
-const SEGNALI = ['GND', '3V3', '5V'];
-function puntoBB(t) {
-  if (t.it.id === 'nucleo' || t.sig) {
-    const sig = t.sig || t.f, fori = [...K.FORI.values()].filter(h => h.net === sig && /^CN/.test(h.id));
-    const liberi = fori.filter(h => !B.bb.wires.some(w => [w.p[0], w.p[w.p.length - 1]].some(q => q[0] === h.x && q[1] === h.y)));
-    const h = (liberi.find(h => /^CN(7|10)-/.test(h.id)) || liberi[0] || fori[0]);
-    return h ? [h.x, h.y] : null;
+
+// ------------------------------------------------------------------
+// Cosa c'è sotto il mouse (in unità): piedino, nodo, simbolo, filo
+function sotto(m) {
+  const r = SC.r; if (!r) return null;
+  const k = SC.vista.w / Math.max(1, $('#sch-svg').getBoundingClientRect().width), tp = Math.min(0.95, Math.max(0.55, 9 * k)), tf = Math.min(0.6, Math.max(0.4, 7 * k));   // i piedini sono a 2 unità: mai più di 1
+  let best = null;
+  for (const [rif, t] of r.term) { const d = Math.hypot(t.x - m[0], t.y - m[1]); if (d < tp && (!best || d < best.d)) best = { tipo: 'pin', rif, d }; }
+  for (const [id, n] of Object.entries(SC.sch.n)) { const d = Math.hypot(n[0] - m[0], n[1] - m[1]); if (d < tp && (!best || d < best.d)) best = { tipo: 'nodo', id, rif: '@N:' + id, d }; }
+  if (best) return best;
+  for (const [id, n] of Object.entries(SC.sch.n)) if (n[2] && Math.abs(m[0] - n[0]) <= 1.1 && (n[2] === 'GND' ? m[1] > n[1] && m[1] < n[1] + 2.2 : m[1] < n[1] && m[1] > n[1] - 2.6)) return { tipo: 'alim', id, rif: '@N:' + id };
+  const dentro = (q, a = 0.4) => m[0] >= q[0] - a && m[0] <= q[2] + a && m[1] >= q[1] - a - 0.2 && m[1] <= q[3] + a;
+  for (const c of [...B.bb.comps].reverse()) if (!K.tavola(c) && SC.pos[c.id] && dentro(M.ingombro(c, SC.pos[c.id]))) return { tipo: 'comp', id: c.id, c };
+  if (dentro(M.ingombro('U1', SC.pos.U1), 0)) return { tipo: 'comp', id: 'U1' };
+  for (const f of SC.sch.f) {
+    const p = r.fili.get(f.id);
+    for (let i = 0; i < p.length - 1; i++) {
+      const [a, b] = [p[i], p[i + 1]], x = Math.max(Math.min(a[0], b[0]), Math.min(Math.max(a[0], b[0]), m[0])), y = Math.max(Math.min(a[1], b[1]), Math.min(Math.max(a[1], b[1]), m[1]));
+      if (Math.hypot(x - m[0], y - m[1]) < tf) return { tipo: 'filo', id: f.id, i, q: [Math.round(x), Math.round(y)] };
+    }
   }
-  const c = t.it.c, p = c && K.piediniXY(c).find(p => p.n === t.f || K.funzionePiedino(c, p.n) === t.f);
-  if (!p) return null;
-  const f = K.FORI.get(K.chiave(p.x, p.y));
-  if (!f) return [p.x, p.y];                        // fuori dalla breadboard: il filo va al piedino
-  // sulla breadboard: un foro libero della stessa fila, il più vicino
-  const usati = new Set([...B.bb.comps.flatMap(c => K.piediniXY(c).map(q => K.chiave(q.x, q.y))), ...B.bb.wires.flatMap(w => [w.p[0], w.p[w.p.length - 1]].map(q => K.chiave(q[0], q[1])))]);
-  const liberi = [...K.FORI.values()].filter(h => h.net === f.net && !usati.has(K.chiave(h.x, h.y))).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
-  return liberi.length ? [liberi[0].x, liberi[0].y] : [p.x, p.y];
-}
-function collega(a, b) {
-  const pa = puntoBB(a), pb = puntoBB(b);
-  if (!pa || !pb) { $('#sch-stato').textContent = 'Non trovo dove collegarlo sulla breadboard'; return false; }
-  if (pa[0] === pb[0] && pa[1] === pb[1]) return false;
-  const w = { id: 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), p: B.percorso([pa, pb]), col: B.coloreAuto(pa, pb) };
-  B.modifica(bb => bb.wires.push(w));
-  return true;
-}
-// pin della scheda scelto a mano (il blocco della Nucleo mostra solo i pin già usati)
-function chiediPin() {
-  const v = (prompt('Collega a quale pin della scheda? (es. PA5, PC13, GND, 3V3, 5V)') || '').trim().toUpperCase().replace(/^\+/, '');
-  if (!v) return null;
-  if (SEGNALI.includes(v) || [...K.FORI.values()].some(h => h.net === v && /^CN/.test(h.id))) return { it: { id: 'nucleo' }, f: v, sig: SEGNALI.includes(v) ? v : null, nome: v };
-  $('#sch-stato').textContent = `«${v}» non è un pin della NUCLEO-F401RE`;
   return null;
 }
-function clicFilo(m, ev) {
-  const vicino = piediniSchema().map(t => ({ t, d: Math.hypot(t.x - m[0], t.y - m[1]) })).sort((a, b) => a.d - b.d)[0];
-  let t = vicino && vicino.d < 0.8 ? vicino.t : null;
-  // simbolo di massa / alimentazione: vale come quel segnale
-  const g = ev.target.closest && ev.target.closest('[data-sch^="g:"]');
-  if (!t && g) { const [, id, f] = g.dataset.sch.split(':'); const ts = [...SC.ultimo.term.values()].flat().find(x => x.it.id === id && x.f === f); const n = ts && SC.ultimo.nodi.find(nd => (SC.ultimo.term.get(nd.i) || []).includes(ts)); if (n) t = { it: { id: 'nucleo' }, f: n.alim[0], sig: n.alim[0], nome: n.alim[0], x: m[0], y: m[1] }; }
-  if (!t && ev.target.closest && ev.target.closest('[data-sch="nucleo"]')) t = chiediPin();
-  if (!t) { if (SC.filoDa) { SC.filoDa = null; disegna(); } return; }
-  if (!SC.filoDa) { SC.filoDa = t; disegna(); return; }
-  const a = SC.filoDa; SC.filoDa = null;
-  if (!collega(a, t)) disegna();
+function mondo(ev) { const svg = $('#sch-svg'), pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [q.x / U, q.y / U]; }
+
+// ------------------------------------------------------------------
+// Modifiche
+// un filo si divide in due in un punto: nasce un nodo
+function dividi(sch, fid, q) {
+  const f = sch.f.find(x => x.id === fid); if (!f) return null;
+  const id = nid('n'), p = SC.cache.get(fid), a = { id: nid('f'), a: f.a, b: '@N:' + id }, b = { id: nid('f'), a: '@N:' + id, b: f.b };
+  if (f.col) a.col = b.col = f.col;
+  if (p) { const [p1, p2] = M.taglia(p, q); if (f.p) { a.p = p1; b.p = p2; } SC.cache.set(a.id, p1); SC.cache.set(b.id, p2); }
+  sch.n[id] = [q[0], q[1]]; sch.f = sch.f.filter(x => x !== f); sch.f.push(a, b);
+  return '@N:' + id;
 }
-function posaQui(tipo, xy) {
-  const rot = B.posaRot || 0, [x, y] = B.postoLibero(tipo);
-  const c = B.aggiungi(tipo, x, y, rot);
-  if (c && !K.tavola(c)) salvaPos(c.id, [Math.round(xy[0]), Math.round(xy[1]), 0]);
-  return c;
+// un nodo si toglie: i fili che arrivavano lì si riuniscono (un simbolo di massa o di alimentazione si toglie e basta)
+function togliNodo(sch, id) {
+  const r = '@N:' + id, capi = sch.f.filter(f => f.a === r || f.b === r).map(f => f.a === r ? f.b : f.a), s = sch.n[id] && sch.n[id][2];
+  sch.f = sch.f.filter(f => f.a !== r && f.b !== r); delete sch.n[id];
+  if (!s) for (const c of capi.slice(1)) if (c !== capi[0]) sch.f.push({ id: nid('f'), a: capi[0], b: c });
 }
-function applica() { const v = SC.vista; $('#sch-svg').setAttribute('viewBox', `${v.x * U} ${v.y * U} ${v.w * U} ${v.h * U}`); }
+function collega(da, h) {
+  cambia((bb, pos, sch) => {
+    const b = h.tipo === 'filo' ? dividi(sch, h.id, h.q) : h.rif;
+    if (!b || b === da || sch.f.some(f => (f.a === da && f.b === b) || (f.a === b && f.b === da))) return false;
+    sch.f.push({ id: nid('f'), a: da, b });
+  });
+}
+function posaQui(tipo, m) {
+  if (K.tavola({ type: tipo })) { avviso('Le breadboard e i binari si mettono nella vista Breadboard.'); return null; }
+  let nuovo = null;
+  cambia((bb, pos) => {
+    const [x, y] = B.postoLibero(tipo, bb);
+    nuovo = { id: nid('c'), type: tipo, x, y, rot: 0, opt: opzioni(tipo), label: B.nuovaEtichetta(tipo, bb) };
+    bb.comps.push(nuovo); pos[nuovo.id] = [Math.round(m[0]), Math.round(m[1]), CON_SCHERMO.includes(tipo) ? (B.posaRot || 0) & 2 : B.posaRot || 0];
+  });
+  if (nuovo && B.bb.comps.some(c => c.id === nuovo.id)) { scegli(['c:' + nuovo.id]); if (K.STRUMENTI.includes(tipo)) B.apriPannello(nuovo.id); }
+  return nuovo;
+}
+function posaAlim(sig, m, h) {
+  SC.aggancio = null;
+  cambia((bb, pos, sch) => {
+    const id = nid('n');
+    if (h && h.tipo === 'pin') { const term = M.terminali(bb, pos); sch.n[id] = [...M.postiSimboli(bb, pos, sch, term)(term.get(h.rif), sig), sig]; sch.f.push({ id: nid('f'), a: h.rif, b: '@N:' + id }); }
+    else if (h && (h.tipo === 'nodo' || h.tipo === 'filo')) { const r = h.tipo === 'filo' ? dividi(sch, h.id, h.q) : h.rif, q = M.capo(sch, SC.r.term, r); sch.n[id] = [q.x, q.y + (sig === 'GND' ? 3 : -3), sig]; sch.f.push({ id: nid('f'), a: r, b: '@N:' + id }); }
+    else sch.n[id] = [Math.round(m[0]), Math.round(m[1]), sig];
+  });
+}
+function elimina() {
+  const sel = [...SC.sel]; if (!sel.length) return;
+  cambia((bb, pos, sch) => {
+    const comps = new Set(sel.filter(k => k.startsWith('c:') && k !== 'c:U1').map(k => k.slice(2)));
+    bb.comps = bb.comps.filter(c => !comps.has(c.id));
+    sch.f = sch.f.filter(f => !sel.includes('f:' + f.id) && ![f.a, f.b].some(r => comps.has(r.split(':')[0])));
+    for (const k of sel) if (k.startsWith('n:') && sch.n[k.slice(2)]) togliNodo(sch, k.slice(2));
+  });
+  scegli([]);
+}
+function ruotaSel() {
+  const ids = [...SC.sel].filter(k => k.startsWith('c:') && k !== 'c:U1').map(k => k.slice(2)); if (!ids.length) return;
+  cambia((bb, pos) => { for (const id of ids) { const c = bb.comps.find(c => c.id === id); pos[id] = [pos[id][0], pos[id][1], (pos[id][2] + (CON_SCHERMO.includes(c.type) ? 2 : 1)) % 4]; } }, false);
+}
+function copia() {
+  const ids = new Set([...SC.sel].filter(k => k.startsWith('c:') && k !== 'c:U1').map(k => k.slice(2))), nodi = new Set([...SC.sel].filter(k => k.startsWith('n:')).map(k => k.slice(2)));
+  if (!ids.size && !nodi.size) return false;
+  const dentro = r => r.startsWith('@N:') ? nodi.has(r.slice(3)) : ids.has(r.split(':')[0]);
+  SC.clip = { comps: B.bb.comps.filter(c => ids.has(c.id)).map(c => JSON.parse(JSON.stringify(c))), pos: Object.fromEntries([...ids].map(id => [id, [...SC.pos[id]]])), n: Object.fromEntries([...nodi].map(id => [id, [...SC.sch.n[id]]])), f: SC.sch.f.filter(f => dentro(f.a) && dentro(f.b)).map(f => ({ ...f })) };
+  return true;
+}
+function incolla() {
+  const cl = SC.clip; if (!cl) return;
+  const nuovi = [];
+  cambia((bb, pos, sch) => {
+    const mappa = {};
+    for (const c of cl.comps) { const [x, y] = B.postoLibero(c.type, bb), n = { ...JSON.parse(JSON.stringify(c)), id: nid('c'), x, y, rot: 0, label: B.nuovaEtichetta(c.type, bb) }; mappa[c.id] = n.id; bb.comps.push(n); const p = cl.pos[c.id]; pos[n.id] = [p[0] + 4, p[1] + 4, p[2]]; nuovi.push('c:' + n.id); }
+    for (const [id, v] of Object.entries(cl.n)) { const k = nid('n'); mappa['@N:' + id] = '@N:' + k; sch.n[k] = [v[0] + 4, v[1] + 4, ...v.slice(2)]; nuovi.push('n:' + k); }
+    const nuovo = r => mappa[r] || mappa[r.split(':')[0]] + ':' + r.split(':').slice(1).join(':');
+    for (const f of cl.f) sch.f.push({ id: nid('f'), a: nuovo(f.a), b: nuovo(f.b), ...(f.col ? { col: f.col } : {}) });
+  });
+  for (const v of Object.values(cl.pos)) { v[0] += 4; v[1] += 4; }
+  for (const v of Object.values(cl.n)) { v[0] += 4; v[1] += 4; }
+  scegli(nuovi.filter(k => !k.startsWith('c:') || B.bb.comps.some(c => 'c:' + c.id === k)));
+}
+function scegli(keys) {
+  SC.sel = new Set(keys);
+  B.seleziona(keys.filter(k => k.startsWith('c:') && k !== 'c:U1').map(k => k.slice(2)));
+  disegna();
+}
+// pannello in alto: proprietà del componente scelto (lo stesso della breadboard), o cosa si può fare
+function pannello() {
+  const box = $('#sch-prop'); if (!box) return;
+  const sel = [...SC.sel], c1 = sel.length === 1 && sel[0].startsWith('c:') && sel[0] !== 'c:U1' && B.bb.comps.find(c => 'c:' + c.id === sel[0]);
+  $('#sch-colori').hidden = !sel.some(k => k.startsWith('f:'));
+  $('#sch-ruota').disabled = !sel.some(k => k.startsWith('c:') && k !== 'c:U1'); $('#sch-elimina').disabled = !sel.length || (sel.length === 1 && sel[0] === 'c:U1');
+  if (c1 && !SC.filo && !SC.posaAlim) { const k = JSON.stringify(c1) + (B.treni && B.treni[c1.id] ? 1 : 0); if (box.dataset.c !== k) { box.dataset.c = k; B.proprieta(box); } return; }
+  box.dataset.c = '';
+  const t = SC.filo ? 'Filo: clicca un altro piedino, un nodo o un filo (lì nasce un nodo) · Esc o clic sul vuoto annulla'
+    : SC.posaAlim ? `${SC.posaAlim === 'GND' ? 'Massa' : '+' + SC.posaAlim}: clicca dove metterla (su un piedino si collega da sola) · Esc annulla`
+    : sel.length === 1 && sel[0] === 'c:U1' ? 'U1 NUCLEO-F401RE: trascinala per spostarla. Pallino dei pin mentre il programma gira: rosso = alto, blu = basso (pieno = uscita, vuoto = ingresso), viola = funzione alternativa, verde = analogico'
+    : sel.length === 1 && sel[0].startsWith('f:') ? 'Filo: trascina un tratto per spostarlo · doppio clic = nodo · colore dalla tavolozza · Canc elimina'
+    : sel.length === 1 && sel[0].startsWith('n:') ? 'Nodo: trascinalo per spostarlo · clic = parte un filo da qui · Maiusc+clic lo toglie (i fili si riuniscono) · Canc elimina'
+    : sel.length > 1 ? `${sel.length} elementi scelti · trascina per spostarli · R ruota · Canc elimina · ⌘/Ctrl+C e V copia e incolla`
+    : B.bb.comps.some(c => !K.tavola(c)) ? 'Clic su un piedino e clic su un altro = filo · clic sceglie, trascina sposta, R ruota, Canc elimina · rotella = zoom, trascina sul vuoto = sposta la vista'
+    : 'Trascina un componente dalla palette qui nello schema, poi collega i piedini: clic su un piedino e clic su un altro. I fili veri sulla breadboard si fanno da soli.';
+  if (box.textContent !== t) { const s = document.createElement('span'); s.className = 'muted small'; s.textContent = t; box.replaceChildren(s); }
+}
+// riga in basso: cosa c'è sotto il mouse
+function stato() {
+  const el = $('#sch-stato'); if (!el) return;
+  let t = SC.msg;
+  const h = SC.hover;
+  SC.hoverPin = false;
+  if (!t && h) {
+    if (h.tipo === 'pin' && h.rif.startsWith('@U:')) {
+      const s = M.segnaleU1(h.rif.slice(3)); t = `U1 ${s}${K.ARDUINO[s] ? ' · ' + K.ARDUINO[s] : ''}`;
+      if (inCorsa() && /^P[A-H]\d+$/.test(s) && typeof pinInfo === 'function') { const i = pinInfo('ABCDEFGH'.indexOf(s[1]), +s.slice(2)); if (i) t += ' — ' + ['ingresso', 'uscita', 'funzione alternativa', 'analogico'][i.mode] + (i.mode < 2 ? `, livello ${i.level ? 'alto' : 'basso'}` : '') + (i.func ? ` (${i.func})` : '') + (i.label ? ` · ${i.label}` : ''); }
+      SC.hoverPin = true;
+    } else if (h.tipo === 'pin') { const tt = SC.r.term.get(h.rif); t = `${tt.c.label || ''} piedino ${tt.f} — clic per partire con un filo`; }
+    else if (h.tipo === 'comp' && h.c) t = `${h.c.label} — ${K.TIPI[h.c.type].nome}` + (h.c.type === 'button' ? ' · clic per premerlo' : h.c.type === 'encoder' ? ' · clic = uno scatto (Maiusc = indietro), rotella per girarlo' : h.c.type === 'pot' ? ' · rotella per girarlo' : K.STRUMENTI.includes(h.c.type) || (B.SENSORI || []).includes(h.c.type) ? ' · doppio clic per il pannello' : '');
+    else if (h.tipo === 'comp') t = 'U1 NUCLEO-F401RE — trascinala per spostarla';
+    else if (h.tipo === 'filo') t = 'Filo — trascina per spostare il tratto, doppio clic per un nodo';
+    else { const n = SC.sch.n[h.id]; t = n && n[2] ? `${n[2] === 'GND' ? 'Massa (GND)' : '+' + n[2]} — trascina per spostarla, clic sulla punta per un filo` : 'Nodo — trascina per spostarlo, clic per un filo, Maiusc+clic per toglierlo'; }
+  }
+  if (el.textContent !== t) el.textContent = t;
+}
+
+// ------------------------------------------------------------------
+// Vista: zoom, adatta
+function applica() { const v = SC.vista; $('#sch-svg').setAttribute('viewBox', `${v.x * U} ${v.y * U} ${v.w * U} ${v.h * U}`); $('#sch-griglia').setAttribute('opacity', v.w > 260 ? '0' : '1'); }
 function adatta() {
   const g = $('#sch-disegno'), svg = $('#sch-svg');
   let b; try { b = g.getBBox(); } catch { return; }
@@ -375,118 +474,240 @@ function adatta() {
   SC.vista = { x: (b.x + b.width / 2 - w / 2) / U, y: (b.y + b.height / 2 - h / 2) / U, w: w / U, h: h / U };
   applica();
 }
-function mondo(ev) { const svg = $('#sch-svg'), pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [q.x / U, q.y / U]; }
-function salvaFilo(k, e) { B.modifica(bb => { const sf = { ...(bb.schemaFili || {}) }, v = { ...(sf[k] || {}), ...e }; for (const x of ['p', 'col']) if (v[x] === undefined) delete v[x]; if (v.p || v.col) sf[k] = v; else delete sf[k]; bb.schemaFili = sf; }); }
-function salvaPos(id, p) { B.modifica(bb => { bb.schema = { ...(bb.schema || {}) }; bb.schema[id] = p; }); }
+function zoom(f, c) {
+  const v = SC.vista; c = c || [v.x + v.w / 2, v.y + v.h / 2];
+  const w = Math.min(800, Math.max(12, v.w * f)), h = w * v.h / v.w;
+  v.x = c[0] - (c[0] - v.x) * w / v.w; v.y = c[1] - (c[1] - v.y) * h / v.h; v.w = w; v.h = h; applica();
+}
 
 // ------------------------------------------------------------------
-// Montaggio della vista e interazione
+// Montaggio, mouse e dita
 function monta() {
   const box = $('#vista-schema');
   box.innerHTML = `<div class="bb-barra sch-barra">
-      <button type="button" class="small" id="sch-disponi" title="Rimette tutti i simboli in automatico">Disponi</button>
-      <button type="button" class="small" id="sch-ruota" title="Ruota il simbolo scelto (R)">Ruota</button>
-      <button type="button" class="small" id="sch-adatta" title="Adatta alla finestra (F)">Adatta</button>
-      <button type="button" class="small" id="sch-filo" title="Filo: clic su un piedino e clic sull'arrivo; si fa anche sulla breadboard (W)">Filo</button>
-      <button type="button" class="small" id="sch-colbb" title="Fili dello schema con i colori della breadboard">Colori breadboard</button>
-      <span id="sch-colori" class="bb-colori" hidden title="Colore del filo scelto">${K.COLORI_FILO.map(c => `<button type="button" data-col="${c}" style="background:${c}" aria-label="colore ${c}"></button>`).join('')}<button type="button" data-col="" title="Automatico (colore e percorso)">auto</button></span>
+      <div class="bb-strumento"><button type="button" id="sch-ruota" title="Ruota di 90° (R)">↻ Ruota</button><button type="button" id="sch-elimina" title="Elimina con i suoi fili (Canc)">✕ Elimina</button></div>
+      <div class="bb-strumento"><button type="button" id="sch-annulla" title="Annulla (⌘/Ctrl+Z)">↩</button><button type="button" id="sch-ripeti" title="Ripeti (⌘/Ctrl+Y)">↪</button></div>
+      <div class="bb-strumento" title="Simboli di massa e di alimentazione: clic qui, poi clic nello schema o su un piedino">${['GND', '5V', '3V3'].map(s => `<button type="button" data-alim="${s}">${s === 'GND' ? '⏚ GND' : '+' + s}</button>`).join('')}</div>
+      <div class="bb-strumento"><button type="button" id="sch-zout" title="Zoom indietro (rotella)">−</button><button type="button" id="sch-adatta" title="Adatta alla finestra (F)">Adatta</button><button type="button" id="sch-zin" title="Zoom avanti (rotella)">+</button></div>
+      <span id="sch-colori" class="bb-colori" hidden title="Colore del filo scelto">${K.COLORI_FILO.map(c => `<button type="button" data-col="${c}" style="background:${c}" aria-label="colore ${c}"></button>`).join('')}<button type="button" data-col="" title="Colore dello schema">auto</button></span>
       <span class="tabs-sp"></span>
-      <span class="muted small">Simboli IEC · GND e alimentazioni con il loro simbolo</span>
+      <button type="button" class="small" id="sch-colbb" title="Fili dello schema con i colori dei fili della breadboard (di nuovo: colore dello schema)">Colori breadboard</button>
+      <button type="button" class="small" id="sch-disponi" title="Rimette simboli e fili in automatico (i collegamenti restano)">Disponi</button>
       <button type="button" class="small" id="sch-png" title="Scarica lo schema in PNG (per le relazioni)">PNG</button>
     </div>
-    <div class="sch-wrap"><svg id="sch-svg" xmlns="${NS}"><g id="sch-disegno"></g></svg></div>
+    <div id="sch-prop" class="bb-prop sch-prop"></div>
+    <div class="sch-wrap"><svg id="sch-svg" xmlns="${NS}">
+      <defs><pattern id="sch-punti" width="${U}" height="${U}" patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r=".8" fill="var(--sch-punto)"/></pattern>
+        <filter id="sch-bagliore" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="3"/></filter></defs>
+      <rect id="sch-griglia" x="-50000" y="-50000" width="100000" height="100000" fill="url(#sch-punti)"/>
+      <g id="sch-disegno"></g><g id="sch-anteprima"></g><g id="sch-fantasma"></g><rect id="sch-rett" class="sch-riquadro" hidden/>
+    </svg></div>
+    <div id="sch-avvisi" class="bb-problemi small" hidden></div>
     <div id="sch-stato" class="bb-stato small"></div>`;
   const svg = $('#sch-svg');
-  svg.addEventListener('pointerdown', ev => {
-    if (ev.button === 2) return;
-    const g = ev.target.closest && ev.target.closest('[data-sch]'), m = mondo(ev);
-    try { svg.setPointerCapture(ev.pointerId); } catch {}
-    if (B.posa) { const tipo = B.posa; posaQui(tipo, m); B.annullaComando(); disegna(); return; }
-    if (SC.modo === 'filo') { clicFilo(m, ev); return; }
-    const fl = ev.target.closest && ev.target.closest('[data-filo]');
-    if (!g && fl) {
-      // tratto di filo: si sposta perpendicolarmente (orizzontale su e giù, verticale a destra e sinistra)
-      const k = fl.dataset.filo, pts = SC.fili.get(k).pts;
-      let i = 0, dm = Infinity;
-      for (let j = 0; j < pts.length - 1; j++) { const [a, b] = [pts[j], pts[j + 1]], d = a[1] === b[1] ? Math.abs(m[1] - a[1]) + Math.max(0, Math.min(a[0], b[0]) - m[0], m[0] - Math.max(a[0], b[0])) : Math.abs(m[0] - a[0]) + Math.max(0, Math.min(a[1], b[1]) - m[1], m[1] - Math.max(a[1], b[1])); if (d < dm) { dm = d; i = j; } }
-      SC.sel = null; SC.selFilo = k; SC.drag = { tipo: 'filo', k, i, pts0: pts, pts, mosso: false }; disegna(); return;
-    }
-    SC.selFilo = null;
-    if (g && g.dataset.sch.startsWith('g:')) { const kg = g.dataset.sch, t = (B.bb.schema || {})[kg]; SC.sel = kg; const p0 = t ? [t[0], t[1]] : null; SC.drag = { tipo: 'alim', id: kg, da: m, p0, p: null }; disegna(); return; }
-    if (g) { SC.sel = g.dataset.sch; const p = SC.ultimo.pos[SC.sel]; SC.drag = { tipo: 'sim', id: SC.sel, da: m, p0: [...p], p: [...p] }; disegna(); return; }
-    SC.sel = null; SC.drag = { tipo: 'pan', da: [ev.clientX, ev.clientY], v: { ...SC.vista } }; disegna();
-  });
-  svg.addEventListener('pointermove', ev => {
-    const d = SC.drag;
-    if (!d) return;
-    if (d.tipo === 'pan') { const r = svg.getBoundingClientRect(), k = SC.vista.w / r.width; SC.vista.x = d.v.x - (ev.clientX - d.da[0]) * k; SC.vista.y = d.v.y - (ev.clientY - d.da[1]) * k; applica(); return; }
-    if (d.tipo === 'filo') {
-      const m = mondo(ev), p = d.pts0, orizz = p[d.i][1] === p[d.i + 1][1], c = Math.round(orizz ? m[1] : m[0]);
-      if (c === (orizz ? p[d.i][1] : p[d.i][0]) && !d.mosso) return;
-      d.pts = spostaTratto(p, d.i, c); d.mosso = true; SC.tmp = { [d.k]: d.pts }; disegna(); return;
-    }
-    if (d.tipo === 'alim') {
-      const m = mondo(ev), P = [Math.round(m[0]), Math.round(m[1])];
-      if (d.p && P[0] === d.p[0] && P[1] === d.p[1]) return;
-      d.p = P; SC.tmp = { [d.id]: P }; disegna(); return;
-    }
-    const m = mondo(ev), nx = d.p0[0] + Math.round(m[0] - d.da[0]), ny = d.p0[1] + Math.round(m[1] - d.da[1]);
-    if (nx === d.p[0] && ny === d.p[1]) return;
-    d.p = [nx, ny, d.p0[2]];
-    const g = document.querySelector(`#sch-disegno [data-sch="${d.id}"]`);
-    if (g) g.setAttribute('transform', `translate(${nx * U} ${ny * U}) rotate(${d.p0[2] * 90})`);
-  });
-  const fine = () => {
-    const d = SC.drag; SC.drag = null; SC.tmp = {};
-    if (d && d.tipo === 'sim' && (d.p[0] !== d.p0[0] || d.p[1] !== d.p0[1])) salvaPos(d.id, d.p);
-    else if (d && d.tipo === 'alim' && d.p) salvaPos(d.id, [d.p[0], d.p[1], 0]);
-    else if (d && d.tipo === 'filo' && d.mosso) salvaFilo(d.k, { p: d.pts });
-  };
-  svg.addEventListener('pointerup', fine); svg.addEventListener('pointercancel', fine);
+  svg.addEventListener('pointerdown', giu);
+  svg.addEventListener('pointermove', muovi);
+  svg.addEventListener('pointerup', su); svg.addEventListener('pointercancel', su);
+  svg.addEventListener('pointerleave', () => { SC.hover = null; stato(); if (!SC.drag) { SC.mouse = null; fantasma(); } });
+  svg.addEventListener('contextmenu', ev => ev.preventDefault());
   svg.addEventListener('wheel', ev => {
     ev.preventDefault();
-    const m = mondo(ev), f = Math.exp(Math.max(-0.5, Math.min(0.5, ev.deltaY * 0.0015))), v = SC.vista;
-    const w = Math.min(600, Math.max(15, v.w * f)), h = w * v.h / v.w;
-    v.x = m[0] - (m[0] - v.x) * w / v.w; v.y = m[1] - (m[1] - v.y) * h / v.h; v.w = w; v.h = h; applica();
+    const m = mondo(ev), h = sotto(m);
+    if (h && h.tipo === 'comp' && h.c && h.c.type === 'encoder') { B.scatto(h.id, ev.deltaY > 0 ? 1 : -1); return; }
+    if (h && h.tipo === 'comp' && h.c && h.c.type === 'pot') { B.impostaPot(h.c, h.c.opt.pos + (ev.deltaY > 0 ? -0.02 : 0.02)); vivo(performance.now(), true); return; }
+    zoom(Math.exp(Math.max(-0.5, Math.min(0.5, ev.deltaY * 0.0015))), m);
   }, { passive: false });
   svg.addEventListener('dblclick', ev => {
-    const g = ev.target.closest && ev.target.closest('[data-sch^="g:"]'), fl = ev.target.closest && ev.target.closest('[data-filo]');
-    if (g) B.modifica(bb => { if (bb.schema) delete bb.schema[g.dataset.sch]; });
-    else if (fl) salvaFilo(fl.dataset.filo, { p: undefined });
+    const h = sotto(mondo(ev));
+    if (h && h.tipo === 'filo') { let n = null; cambia((bb, pos, sch) => { n = dividi(sch, h.id, h.q); }, false); if (n && SC.sch.n[n.slice(3)]) scegli(['n:' + n.slice(3)]); }
+    else if (h && h.tipo === 'comp' && h.c && (K.STRUMENTI.includes(h.c.type) || (B.SENSORI || []).includes(h.c.type))) B.apriPannello(h.id);
   });
-  $('#sch-colori').addEventListener('click', ev => { const b = ev.target.closest('[data-col]'); if (b && SC.selFilo) salvaFilo(SC.selFilo, b.dataset.col ? { col: b.dataset.col } : { p: undefined, col: undefined }); });
-  $('#sch-colbb').addEventListener('click', () => B.modifica(bb => { if (bb.schemaColori) delete bb.schemaColori; else bb.schemaColori = 1; }));
-  const modoFilo = v => { SC.modo = v ? 'filo' : 'sel'; SC.filoDa = null; SC.sel = null; SC.selFilo = null; svg.classList.toggle('filo', !!v); disegna(); };
-  $('#sch-filo').addEventListener('click', () => modoFilo(SC.modo !== 'filo'));
-  const eliminaSel = () => {
-    if (SC.sel && SC.sel !== 'nucleo' && !SC.sel.startsWith('g:')) { const id = SC.sel; SC.sel = null; B.modifica(bb => { bb.comps = bb.comps.filter(c => c.id !== id); if (bb.schema) delete bb.schema[id]; }); }
-  };
-  const ruotaSel = () => { if (!SC.sel || SC.sel.startsWith('g:')) return; const p = SC.ultimo.pos[SC.sel]; salvaPos(SC.sel, [p[0], p[1], (p[2] + 1) % 4]); };
+  $('#sch-colori').addEventListener('click', ev => { const b = ev.target.closest('[data-col]'); if (!b) return; const ids = [...SC.sel].filter(k => k.startsWith('f:')).map(k => k.slice(2)); cambia((bb, pos, sch) => { for (const f of sch.f) if (ids.includes(f.id)) { if (b.dataset.col) f.col = b.dataset.col; else delete f.col; } }, false); });
+  $('#sch-colbb').addEventListener('click', () => cambia((bb, pos, sch) => { if (sch.f.some(f => f.col)) for (const f of sch.f) delete f.col; else coloriBreadboard(bb, sch, M.terminali(bb, pos)); }, false));
   $('#sch-ruota').addEventListener('click', ruotaSel);
-  $('#sch-adatta').addEventListener('click', adatta);
-  // «Disponi»: simboli e fili di nuovo automatici (i colori scelti a mano restano)
-  $('#sch-disponi').addEventListener('click', () => { B.modifica(bb => { delete bb.schema; if (bb.schemaFili) for (const v of Object.values(bb.schemaFili)) delete v.p; }); SC.fatto = false; });
+  $('#sch-elimina').addEventListener('click', elimina);
+  $('#sch-annulla').addEventListener('click', () => B.annulla()); $('#sch-ripeti').addEventListener('click', () => B.ripeti());
+  $('#sch-adatta').addEventListener('click', adatta); $('#sch-zin').addEventListener('click', () => zoom(1 / 1.25)); $('#sch-zout').addEventListener('click', () => zoom(1.25));
+  box.querySelectorAll('[data-alim]').forEach(b => b.addEventListener('click', () => { if (B.senzaProgetto(true)) return; SC.filo = null; SC.posaAlim = SC.posaAlim === b.dataset.alim ? null : b.dataset.alim; box.querySelectorAll('[data-alim]').forEach(x => x.classList.toggle('on', x.dataset.alim === SC.posaAlim)); pannello(); }));
+  // «Disponi»: posizioni e fili di nuovo automatici (i collegamenti restano quelli)
+  $('#sch-disponi').addEventListener('click', () => { SC.auto = {}; SC.autoSch = null; SC.cache = new Map(); B.modifica(bb => { delete bb.schema; delete bb.sch; delete bb.schemaFili; }); SC.fatto = false; setTimeout(() => { SC.fatto = true; adatta(); }, 30); });
   $('#sch-png').addEventListener('click', esportaPNG);
-  document.addEventListener('keydown', ev => {
-    if (document.body.dataset.vista !== 'schema' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    const t = ev.target; if (t && t.closest && t.closest('input, textarea, select, .cm-editor') || document.querySelector('dialog[open]')) return;
-    const k = ev.key.toLowerCase();
-    if (k === 'r') { ev.preventDefault(); ev.stopImmediatePropagation(); ruotaSel(); }
-    else if (k === 'f') { ev.preventDefault(); ev.stopImmediatePropagation(); adatta(); }
-    else if (k === 'w') { ev.preventDefault(); ev.stopImmediatePropagation(); modoFilo(SC.modo !== 'filo'); }
-    else if (k === 'escape') { ev.preventDefault(); ev.stopImmediatePropagation(); if (B.posa) B.annullaComando(); if (SC.filoDa) { SC.filoDa = null; disegna(); } else if (SC.modo === 'filo') modoFilo(false); else { SC.sel = null; SC.selFilo = null; disegna(); } }
-    else if (k === 'delete' || k === 'backspace') { ev.preventDefault(); ev.stopImmediatePropagation(); eliminaSel(); }
-  }, true);
-  new ResizeObserver(() => { if (!SC.fatto && svg.getBoundingClientRect().width > 50) { SC.fatto = true; disegna(); adatta(); } }).observe(svg);
+  document.addEventListener('keydown', tasti, true);
+  new ResizeObserver(() => { if (!SC.fatto && svg.getBoundingClientRect().width > 50 && document.body.dataset.vista === 'schema' && B.caricato) { SC.fatto = true; disegna(); adatta(); } }).observe(svg);
+}
+function finePosaAlim() { SC.posaAlim = null; document.querySelectorAll('[data-alim]').forEach(x => x.classList.remove('on')); }
+const stessoArrivo = h => h && (h.rif || h.tipo === 'filo') && h.rif !== SC.filo.da;
+// ---- anteprima del simbolo da posare, attaccata al mouse (o al dito mentre si trascina), sulla griglia
+// componente: semitrasparente, ruota con R; massa/alimentazione: se si sta per agganciare a un piedino il piedino si accende e il simbolo va dove andrà davvero
+function fantasma() {
+  const g = $('#sch-fantasma'); if (!g) return;
+  const tipo = B.posa, sig = SC.posaAlim, m = SC.mouse;
+  if ((!tipo && !sig) || !m || document.body.dataset.vista !== 'schema' || !B.caricato || (tipo && K.tavola({ type: tipo }))) { if (g.firstChild) g.innerHTML = ''; SC.fantasma = null; return; }
+  const x = Math.round(m[0]), y = Math.round(m[1]);
+  if (tipo) {
+    const rot = CON_SCHERMO.includes(tipo) ? (B.posaRot || 0) & 2 : B.posaRot || 0, chiave = tipo + ':' + x + ':' + y + ':' + rot;
+    if (SC.fantasma === chiave) return; SC.fantasma = chiave;
+    const c = { id: 'fantasma', type: tipo, opt: opzioni(tipo), label: '' };
+    g.innerHTML = `<g class="sch-fantasma" transform="translate(${x * U} ${y * U}) rotate(${rot * 90})">${grafica(c)}</g>`;
+    return;
+  }
+  const h = sotto(m), aggancio = h && (h.tipo === 'pin' || h.tipo === 'nodo' || h.tipo === 'filo');
+  if (!h || h.tipo !== 'pin') SC.aggancio = null;
+  let q = [x, y], anello = '';
+  if (h && h.tipo === 'pin') {
+    const t = SC.r && SC.r.term.get(h.rif);
+    if (t) {
+      if (!SC.aggancio || SC.aggancio.rif !== h.rif) { const term = M.terminali(B.bb, SC.pos); SC.aggancio = { rif: h.rif, q: M.postiSimboli(B.bb, SC.pos, SC.sch, term)(term.get(h.rif), sig) }; }
+      q = SC.aggancio.q; const p = M.pulisciPunti([[t.x, t.y], [q[0], t.y], [q[0], q[1]]]);
+      anello = `<polyline points="${p.map(z => z[0] * U + ',' + z[1] * U).join(' ')}" class="sch-filo-tmp ok"/><circle cx="${t.x * U}" cy="${t.y * U}" r="6" class="sch-capo ok"/>`;
+    }
+  } else if (h && (h.tipo === 'nodo' || h.tipo === 'filo')) {
+    const p = h.tipo === 'filo' ? h.q : SC.sch.n[h.id]; if (p) { q = [p[0], p[1] + (sig === 'GND' ? 3 : -3)]; anello = `<polyline points="${p[0] * U},${p[1] * U} ${q[0] * U},${q[1] * U}" class="sch-filo-tmp ok"/><circle cx="${p[0] * U}" cy="${p[1] * U}" r="6" class="sch-capo ok"/>`; }
+  }
+  const chiave = sig + ':' + q.join() + ':' + anello;
+  if (SC.fantasma === chiave) return; SC.fantasma = chiave;
+  g.innerHTML = anello + `<g class="sch-fantasma${aggancio ? ' aggancio' : ''}">${simboloAlim('fantasma', [q[0], q[1], sig], false)}</g>`;
+}
+
+function giu(ev) {
+  const svg = $('#sch-svg');
+  try { svg.setPointerCapture(ev.pointerId); } catch {}
+  SC.dita.set(ev.pointerId, [ev.clientX, ev.clientY]);
+  if (SC.dita.size === 2) { const [a, b] = [...SC.dita.values()]; SC.drag = { tipo: 'pizzica', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), v: { ...SC.vista }, c: mondo({ clientX: (a[0] + b[0]) / 2, clientY: (a[1] + b[1]) / 2 }) }; return; }
+  if (ev.button === 1) { SC.drag = { tipo: 'pan', da: [ev.clientX, ev.clientY], v: { ...SC.vista }, mosso: true }; return; }
+  if (ev.button === 2) return;
+  const m = mondo(ev), h = sotto(m);
+  SC.mouse = m;
+  if ((B.posa || SC.posaAlim) && ev.pointerType === 'touch') { SC.drag = { tipo: 'posa' }; fantasma(); return; }   // col dito: l'anteprima segue il dito, si posa alzandolo
+  if (B.posa) { const t = B.posa; B.annullaComando(); posaQui(t, m); fantasma(); return; }
+  if (SC.posaAlim) { const s = SC.posaAlim; finePosaAlim(); posaAlim(s, m, h); fantasma(); return; }
+  if (SC.filo) {
+    if (stessoArrivo(h)) { const da = SC.filo.da; SC.filo = null; collega(da, h); }
+    else { SC.filo = null; anteprima(); pannello(); }
+    return;
+  }
+  if (h && h.tipo === 'pin') { SC.filo = { da: h.rif }; SC.drag = { tipo: 'tira', da: [ev.clientX, ev.clientY] }; SC.bersaglio = null; anteprima(); pannello(); return; }
+  if (h && h.tipo === 'nodo' && ev.shiftKey) { cambia((bb, pos, sch) => togliNodo(sch, h.id)); SC.sel.delete('n:' + h.id); return; }
+  const parti = (extra = {}) => { SC.drag = { tipo: 'sposta', da: m, ids: [...SC.sel], p0: JSON.parse(JSON.stringify({ pos: SC.pos, n: SC.sch.n })), mosso: false, ...extra }; };
+  if (h && (h.tipo === 'nodo' || h.tipo === 'alim')) { if (!SC.sel.has('n:' + h.id)) scegli(['n:' + h.id]); parti({ nodo: h.tipo === 'nodo' || !SC.sch.n[h.id][2] ? h.id : null }); return; }
+  if (h && h.tipo === 'comp') {
+    const k = 'c:' + h.id;
+    if (ev.shiftKey && h.c && h.c.type === 'encoder') { B.scatto(h.id, -1); return; }   // Maiusc+clic sull'encoder: uno scatto indietro
+    if (ev.shiftKey || ev.metaKey || ev.ctrlKey) { const s = new Set(SC.sel); if (s.has(k)) s.delete(k); else s.add(k); scegli([...s]); return; }
+    if (!SC.sel.has(k)) scegli([k]);
+    if (h.c && h.c.type === 'button') B.premi(h.id, true);
+    parti({ comp: h.c, shift: ev.shiftKey });
+    return;
+  }
+  if (h && h.tipo === 'filo') { scegli(['f:' + h.id]); SC.drag = { tipo: 'tratto', id: h.id, i: h.i, pts0: SC.cache.get(h.id), pOrig: (SC.sch.f.find(f => f.id === h.id) || {}).p, mosso: false }; return; }
+  if (ev.shiftKey) { SC.drag = { tipo: 'rett', da: m }; return; }
+  SC.drag = { tipo: 'pan', da: [ev.clientX, ev.clientY], v: { ...SC.vista }, mosso: false };
+}
+function muovi(ev) {
+  if (SC.dita.has(ev.pointerId)) SC.dita.set(ev.pointerId, [ev.clientX, ev.clientY]);
+  const d = SC.drag, svg = $('#sch-svg');
+  if (d && d.tipo === 'pizzica') { const [a, b] = [...SC.dita.values()]; if (!b) return; SC.vista = { ...d.v }; zoom(d.d0 / Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])), d.c); return; }
+  if (d && d.tipo === 'pan') { if (Math.hypot(ev.clientX - d.da[0], ev.clientY - d.da[1]) > 3) d.mosso = true; const r = svg.getBoundingClientRect(), k = SC.vista.w / r.width; SC.vista.x = d.v.x - (ev.clientX - d.da[0]) * k; SC.vista.y = d.v.y - (ev.clientY - d.da[1]) * k; applica(); return; }
+  const m = mondo(ev);
+  SC.mouse = m;
+  if (B.posa || SC.posaAlim || SC.fantasma) fantasma();
+  if (d && d.tipo === 'posa') return;
+  if (!d || d.tipo === 'tira') {
+    const h = sotto(m);
+    SC.hover = h; stato();
+    svg.classList.toggle('sul-pin', !!(h && (h.tipo === 'pin' || h.tipo === 'nodo')));
+    if (SC.filo) { SC.bersaglio = stessoArrivo(h) ? h : null; if (!SC.raf) SC.raf = requestAnimationFrame(() => { SC.raf = 0; anteprima(); }); }
+    return;
+  }
+  if (d.tipo === 'rett') { const r = $('#sch-rett'), x = Math.min(d.da[0], m[0]), y = Math.min(d.da[1], m[1]); r.hidden = false; r.setAttribute('x', x * U); r.setAttribute('y', y * U); r.setAttribute('width', Math.abs(m[0] - d.da[0]) * U); r.setAttribute('height', Math.abs(m[1] - d.da[1]) * U); d.a = m; return; }
+  if (d.tipo === 'sposta') {
+    const dx = Math.round(m[0] - d.da[0]), dy = Math.round(m[1] - d.da[1]);
+    if (!d.mosso && !dx && !dy) return;
+    if (!d.mosso && d.comp && d.comp.type === 'button') B.premi(d.comp.id, false);
+    d.mosso = true;
+    for (const k of d.ids) { if (k.startsWith('c:')) { const p = d.p0.pos[k.slice(2)]; if (p) SC.pos[k.slice(2)] = [p[0] + dx, p[1] + dy, p[2]]; } else if (k.startsWith('n:')) { const n = d.p0.n[k.slice(2)]; if (n) SC.sch.n[k.slice(2)] = [n[0] + dx, n[1] + dy, ...n.slice(2)]; } }
+    ridisegnaPresto(); return;
+  }
+  if (d.tipo === 'tratto') {
+    const p = d.pts0; if (!p || d.i >= p.length - 1) return;
+    const orizz = p[d.i][1] === p[d.i + 1][1], c = Math.round(orizz ? m[1] : m[0]);
+    if (c === (orizz ? p[d.i][1] : p[d.i][0]) && !d.mosso) return;
+    const nuovo = M.spostaTratto(p, d.i, c);
+    if (nuovo.length > K.MAX_PIEGHE + 2 || passaSopra(nuovo)) return;   // non sopra la scheda o i simboli
+    d.mosso = true; d.pts = nuovo; const f = SC.sch.f.find(f => f.id === d.id); if (f) f.p = nuovo; ridisegnaPresto();
+  }
+}
+// il percorso passa sopra un simbolo o sopra la scheda?
+function passaSopra(p) {
+  const muri = SC.r.strade.muri;
+  for (let i = 1; i < p.length; i++) { const [a, b] = [p[i - 1], p[i]], n = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])), sx = Math.sign(b[0] - a[0]), sy = Math.sign(b[1] - a[1]); for (let j = 0; j <= n; j++) if (muri.has((a[0] + sx * j) + ',' + (a[1] + sy * j))) return true; }
+  return false;
+}
+function ridisegnaPresto() { if (SC.raf2) return; SC.raf2 = requestAnimationFrame(() => { SC.raf2 = 0; SC.temp = true; try { disegna(); } finally { SC.temp = false; } }); }
+function su(ev) {
+  SC.dita.delete(ev.pointerId);
+  const d = SC.drag; SC.drag = null;
+  if (!d || d.tipo === 'pizzica') return;
+  if (d.tipo === 'posa') {       // dito alzato: si posa dove c'è l'anteprima
+    const m = SC.mouse || mondo(ev), h = sotto(m);
+    if (B.posa) { const t = B.posa; B.annullaComando(); posaQui(t, m); } else if (SC.posaAlim) { const s = SC.posaAlim; finePosaAlim(); posaAlim(s, m, h); }
+    SC.mouse = null; fantasma(); return;
+  }
+  if (SC.raf2) { cancelAnimationFrame(SC.raf2); SC.raf2 = 0; }
+  if (d.tipo === 'pan') { if (!d.mosso && SC.sel.size) scegli([]); return; }
+  if (d.tipo === 'tira') {   // premuto su un piedino e lasciato su un altro: filo fatto; se no resta in corso (clic e clic)
+    const h = sotto(mondo(ev));
+    if (SC.filo && Math.hypot(ev.clientX - d.da[0], ev.clientY - d.da[1]) > 6 && stessoArrivo(h)) { const da = SC.filo.da; SC.filo = null; collega(da, h); }
+    return;
+  }
+  if (d.tipo === 'rett') {
+    $('#sch-rett').hidden = true; if (!d.a) return;
+    const x0 = Math.min(d.da[0], d.a[0]), x1 = Math.max(d.da[0], d.a[0]), y0 = Math.min(d.da[1], d.a[1]), y1 = Math.max(d.da[1], d.a[1]), ks = [];
+    for (const c of B.bb.comps) if (SC.pos[c.id] && !K.tavola(c)) { const q = M.ingombro(c, SC.pos[c.id]); if (q[0] >= x0 && q[2] <= x1 && q[1] >= y0 && q[3] <= y1) ks.push('c:' + c.id); }
+    for (const [id, n] of Object.entries(SC.sch.n)) if (n[0] >= x0 && n[0] <= x1 && n[1] >= y0 && n[1] <= y1) ks.push('n:' + id);
+    scegli(ks); return;
+  }
+  if (d.tipo === 'sposta') {
+    if (!d.mosso) {
+      if (d.comp && d.comp.type === 'button') B.premi(d.comp.id, false);
+      else if (d.comp && d.comp.type === 'encoder') B.scatto(d.comp.id, d.shift ? -1 : 1);
+      else if (d.nodo) { SC.filo = { da: '@N:' + d.nodo }; SC.bersaglio = null; anteprima(); pannello(); }
+      return;
+    }
+    const pos = SC.pos, n = SC.sch.n;
+    SC.pos = d.p0.pos; SC.sch.n = d.p0.n;     // la modifica vera parte dallo stato di prima (così si annulla)
+    cambia((bb, p, sch) => { for (const k of d.ids) { if (k.startsWith('c:') && pos[k.slice(2)]) p[k.slice(2)] = pos[k.slice(2)]; if (k.startsWith('n:') && n[k.slice(2)]) sch.n[k.slice(2)] = n[k.slice(2)]; } }, false);
+    return;
+  }
+  if (d.tipo === 'tratto' && d.mosso) {
+    const f = SC.sch.f.find(f => f.id === d.id); if (f) { if (d.pOrig) f.p = d.pOrig; else delete f.p; }   // la modifica vera parte dallo stato di prima
+    cambia((bb, pos, sch) => { const g = sch.f.find(x => x.id === d.id); if (g) g.p = d.pts; }, false);
+  }
+}
+function tasti(ev) {
+  if (document.body.dataset.vista !== 'schema') return;
+  const t = ev.target; if (t && t.closest && t.closest('input, textarea, select, [contenteditable], .cm-editor') || document.querySelector('dialog[open]')) return;
+  const k = ev.key.toLowerCase(), mod = ev.ctrlKey || ev.metaKey, ferma = () => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+  if (mod && k === 'c') { if (copia()) ferma(); }
+  else if (mod && k === 'v') { if (SC.clip) { ferma(); incolla(); } }
+  else if (mod && k === 'd') { ferma(); if (copia()) incolla(); }
+  else if (mod && k === 'a') { ferma(); scegli([...B.bb.comps.filter(c => !K.tavola(c)).map(c => 'c:' + c.id), ...Object.keys(SC.sch.n).map(id => 'n:' + id)]); }
+  else if (mod || ev.altKey) return;
+  else if (k === 'r') { ferma(); if (B.posa) { B.posaRot = ((B.posaRot || 0) + 1) % 4; fantasma(); } else ruotaSel(); }
+  else if (k === 'f') { ferma(); adatta(); }
+  else if (k === 'delete' || k === 'backspace') { ferma(); elimina(); }
+  else if (k === 'escape') { ferma(); if (B.posa) { B.annullaComando(); fantasma(); } else if (SC.posaAlim) { finePosaAlim(); fantasma(); pannello(); } else if (SC.filo) { SC.filo = null; anteprima(); pannello(); } else if (SC.sel.size) scegli([]); }
+  else if (k === 'w' || k === 'm' || k === 'c') ferma();   // sono comandi della breadboard: qui il filo parte cliccando un piedino
 }
 async function esportaPNG() {
   const svg = $('#sch-svg').cloneNode(true), b = $('#sch-disegno').getBBox(), m = 30;
+  svg.querySelector('#sch-griglia').remove(); svg.querySelector('#sch-anteprima').remove(); svg.querySelectorAll('.sch-riquadro').forEach(x => x.remove());
   const W = 2400, H = Math.round(W * (b.height + 2 * m) / (b.width + 2 * m));
   svg.setAttribute('viewBox', `${b.x - m} ${b.y - m} ${b.width + 2 * m} ${b.height + 2 * m}`);
   svg.setAttribute('width', W); svg.setAttribute('height', H);
-  // colori fissi (sfondo bianco, tratto nero), come su un foglio
-  svg.setAttribute('style', 'color:#111;--sch-fondo:#fff;--sch-aperto:#c00;--sch-etichetta:#0050a0;background:#fff');
-  svg.insertAdjacentHTML('afterbegin', `<rect x="${b.x - m}" y="${b.y - m}" width="${b.width + 2 * m}" height="${b.height + 2 * m}" fill="#fff"/><style>.sch-filo,.sch-gambo{fill:none;stroke:#111;stroke-width:1.6}.sch-sel rect{stroke:#111}</style>`);
+  // colori fissi del tema chiaro, su fondo bianco come un foglio
+  svg.setAttribute('style', '--sch-carta:#fff;--sch-blocco:#fffbe0;--sch-bordo:#8b1a1a;--sch-filo:#2e7d32;--sch-testo:#4a2c10;--sch-punto:#fff;background:#fff');
+  svg.insertAdjacentHTML('afterbegin', `<rect x="${b.x - m}" y="${b.y - m}" width="${b.width + 2 * m}" height="${b.height + 2 * m}" fill="#fff"/><style>.sch-filo{fill:none;stroke:var(--sch-filo);stroke-width:1.6;stroke-linejoin:round}.sch-giunz,.sch-nodo{fill:var(--sch-filo)}.sch-pin{fill:#fff;stroke:var(--sch-bordo);stroke-width:1}text{font-family:sans-serif}</style>`);
   const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
@@ -500,14 +721,24 @@ async function esportaPNG() {
   return SC.ultimoPNG;
 }
 monta();
-// sincronizzato con la breadboard: si ridisegna quando cambia il circuito (se la vista è aperta, se no dopo)
-window.addEventListener('bb-cambiato', () => { SC.sporco = true; if (document.body.dataset.vista === 'schema') disegna(); });
-window.addEventListener('sv-vista', e => { if (e.detail === 'schema' && SC.sporco) disegna(); if (e.detail === 'schema') setTimeout(() => { if (!SC.fatto) { SC.fatto = true; adatta(); } }, 30); });
+// sincronizzato con la breadboard: si ridisegna quando cambia il circuito (se la vista è aperta, se no quando si apre)
+window.addEventListener('bb-cambiato', () => { SC.sporco = true; SC.ctrl = null; if (document.body.dataset.vista === 'schema' && !SC.drag) { SC.sporco = false; disegna(); } });
+window.addEventListener('sv-vista', e => {
+  if (e.detail !== 'schema') { SC.filo = null; return; }
+  SC.sporco = false; disegna();
+  setTimeout(() => { if (!SC.fatto && B.caricato) { SC.fatto = true; adatta(); } }, 30);
+  if (B.pannello) B.apriPannello(B.pannello);   // il pannello dello strumento aperto passa nello schema
+});
+// a ogni fotogramma (app.js chiama bbFrame): le parti vive dello schema
+const frameBB = window.bbFrame;
+window.bbFrame = () => { frameBB(); if (document.body.dataset.vista !== 'schema') return; if ((SC.sporco || SC.proj !== B.caricato) && B.caricato && !SC.drag) { SC.sporco = false; disegna(); if (!SC.fatto) { SC.fatto = true; adatta(); } } vivo(performance.now()); };
 // posa dalla palette trascinando sullo schema (breadboard.js chiama questa quando la vista è lo schema)
 function posa(tipo, cx, cy) {
+  if (B.senzaProgetto(true)) return true;
   const r = $('#sch-svg').getBoundingClientRect();
   if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return false;
   posaQui(tipo, mondo({ clientX: cx, clientY: cy }));
+  queueMicrotask(fantasma);      // chi ha chiamato finisce il comando subito dopo: poi l'anteprima sparisce
   return true;
 }
-window.SVschema = { SC, disegna, adatta, esportaPNG, costruisci, posa, collega, puntoBB, piediniSchema };
+window.SVschema = { SC, M, disegna, adatta, esportaPNG, posa, scegli, sotto, mondo, puntoDi };

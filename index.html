@@ -1,7 +1,154 @@
 <!doctype html>
+<html lang="it">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scheda Virtuale STM32</title>
-<!-- il sito sta in public/: si passa anche quello che c'è dopo # (i link delle email di Supabase) -->
-<script>location.replace('public/' + location.search + location.hash);</script>
-<noscript><meta http-equiv="refresh" content="0; url=public/"></noscript>
-<a href="public/">Scheda Virtuale STM32</a>
+<!-- Pagina iniziale. Chi arriva con qualcosa dopo # o ? (link a un progetto, a un esercizio, link delle email di Supabase)
+     va dritto al simulatore in public/, come prima: la home la vede solo chi apre l'indirizzo nudo (o ?home). -->
+<script>
+if (location.hash || (location.search && location.search !== '?home')) location.replace('public/' + location.search + location.hash);
+</script>
+<meta name="description" content="Il simulatore della NUCLEO-F401RE: il programma di STM32CubeIDE gira sulla scheda disegnata, con breadboard, schema e debug.">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" href="public/icone/icona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="public/icone/icona-180.png">
+<style>
+  :root { --bg: #0a0a0b; --panel: #131416; --panel-2: #1a1b1e; --text: #ecebe8; --muted: #a29f98; --border: #2a2b2f; --accent: #22e1ff; --on-accent: #031317; --ok: #46c079; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .pagina { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 18px 0; }
+  header img { width: 30px; height: 30px; }
+  header b { font-size: 17px; letter-spacing: -.01em; }
+  header small { color: var(--muted); font-size: 13px; margin-left: 2px; }
+  header nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; }
+  header nav a { color: var(--muted); text-decoration: none; }
+  header nav a:hover { color: var(--text); }
+
+  .eroe { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; align-items: center; padding: 48px 0 56px; }
+  .riga-su { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  h1 { font-size: clamp(34px, 4.4vw, 52px); line-height: 1.06; letter-spacing: -.025em; margin: 16px 0 18px; font-weight: 700; }
+  .eroe p { color: var(--muted); font-size: 18px; margin: 0 0 28px; max-width: 34em; }
+  .bottoni { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 20px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); transition: border-color .15s, background .15s, transform .15s; }
+  .btn:hover { border-color: #4a4c52; transform: translateY(-1px); }
+  .btn.primo { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .btn.primo:hover { background: #5beaff; }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .foto { position: relative; margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--panel); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .8); }
+  .foto img { display: block; width: 100%; height: auto; }
+  .foto figcaption { position: absolute; left: 12px; bottom: 12px; font-size: 12.5px; padding: 5px 10px; border-radius: 999px; background: rgba(10, 10, 11, .78); border: 1px solid var(--border); color: var(--muted); backdrop-filter: blur(6px); }
+  .foto figcaption i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 7px; vertical-align: 1px; }
+
+  .scelta { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 8px 0 40px; }
+  .scheda { position: relative; padding: 28px; border-radius: 16px; border: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; }
+  .scheda.consigliata { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .scheda .bollino { position: absolute; top: -11px; left: 24px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent); }
+  .scheda h2 { margin: 0 0 8px; font-size: 22px; letter-spacing: -.015em; }
+  .scheda p { margin: 0 0 14px; color: var(--muted); }
+  .scheda ul { margin: 0 0 22px; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; }
+  .scheda li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; }
+  .scheda li::before { content: ""; width: 6px; height: 6px; margin: 9px 0 0 4px; border-radius: 50%; background: var(--accent); }
+  .scheda .in-piu { padding: 14px 16px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 22px; font-size: 15px; color: var(--muted); }
+  .scheda .in-piu b { color: var(--text); }
+  .scheda .bottoni { margin-top: auto; }
+  .nota { font-size: 13.5px; color: var(--muted); margin: 18px 0 0; }
+  .nota a { color: var(--text); }
+
+  footer { border-top: 1px solid var(--border); padding: 22px 0 34px; color: var(--muted); font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 880px) {
+    .eroe { grid-template-columns: 1fr; gap: 32px; padding-top: 24px; }
+    .scelta { grid-template-columns: 1fr; gap: 28px; }
+    header nav a.facoltativo { display: none; }
+  }
+  @media (max-width: 560px) {
+    header small, .foto figcaption { display: none; }
+    header nav a { white-space: nowrap; }
+    .scheda { padding: 24px 20px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .entra { animation: entra .6s cubic-bezier(.2, .7, .2, 1) both; }
+    .entra.d1 { animation-delay: .06s; } .entra.d2 { animation-delay: .14s; } .entra.d3 { animation-delay: .22s; }
+    @keyframes entra { from { opacity: 0; transform: translateY(14px); } }
+  }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header>
+    <img src="public/icone/icona.svg" alt="">
+    <b>Scheda Virtuale</b><small>STM32</small>
+    <nav><a class="facoltativo" href="#app" data-salta>App</a><a href="public/">Apri nel browser</a></nav>
+  </header>
+
+  <section class="eroe">
+    <div>
+      <div class="riga-su entra">NUCLEO-F401RE · STM32CubeIDE</div>
+      <h1 class="entra d1">Prova il programma anche senza la scheda.</h1>
+      <p class="entra d2">Il progetto di STM32CubeIDE gira sulla Nucleo disegnata: monti il circuito sulla breadboard o nello schema e vedi LED, LCD, seriale e oscilloscopio muoversi come sul banco.</p>
+      <div class="bottoni entra d3">
+        <a class="btn primo" href="public/" id="vai-web">Usalo nel browser</a>
+        <a class="btn" href="#app" id="vai-app" data-salta>Scarica l'app</a>
+      </div>
+    </div>
+    <figure class="foto entra d2">
+      <img src="public/home/simulatore.jpg" width="1440" height="860" alt="Il simulatore con la Nucleo, la breadboard e un LCD 16x2 che scrive «Ciao mondo»">
+      <figcaption><i></i>Il programma dell'LCD che gira, senza scheda</figcaption>
+    </figure>
+  </section>
+
+  <section class="scelta" id="app">
+    <article class="scheda" id="scheda-web">
+      <h2>Nel browser</h2>
+      <p>Si apre e basta: Chrome, Edge o Safari, anche su iPad.</p>
+      <ul>
+        <li>Scrivi il codice qui o collega la cartella del progetto di CubeIDE (con Chrome).</li>
+        <li>Breadboard e schema stile Multisim, che restano sempre uguali tra loro.</li>
+        <li>I progetti restano nel tuo account, su ogni computer.</li>
+      </ul>
+      <div class="bottoni"><a class="btn primo" href="public/">Apri il simulatore</a></div>
+    </article>
+
+    <article class="scheda" id="scheda-app">
+      <h2>App per Mac e Windows</h2>
+      <p>Lo stesso simulatore, più una cosa che nel browser non si può fare.</p>
+      <div class="in-piu"><b>Il debug da STM32CubeIDE.</b> Premi Debug in CubeIDE e il programma gira nella scheda virtuale, con breakpoint, passo passo e variabili, come con la Nucleo collegata. L'app si collega da sola al progetto che scegli.</div>
+      <div class="bottoni" id="scarica">
+        <a class="btn" data-os="mac" href="https://github.com/giambax/scheda-virtuale/releases/latest/download/Scheda-Virtuale-Mac.zip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Scarica per Mac</a>
+        <a class="btn" data-os="windows" href="https://github.com/giambax/scheda-virtuale/releases/latest/download/Scheda-Virtuale-Windows.zip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Scarica per Windows</a>
+      </div>
+      <p class="nota">Come si fa, in un minuto: video per <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/scheda-virtuale-mac.mp4">Mac</a> e per <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/scheda-virtuale-windows.mp4">Windows</a>. La prima volta il sistema chiede conferma perché l'app non è firmata: i passi sono nella guida del simulatore (pulsante ?), alla voce «App per il debug».</p>
+    </article>
+  </section>
+
+  <footer>
+    <span>Gratis, fatta per la scuola.</span>
+    <a href="public/privacy.html">Privacy</a>
+    <a href="https://github.com/giambax/scheda-virtuale">Codice su GitHub</a>
+  </footer>
+</div>
+<script>
+// il sistema giusto si propone da solo: su Mac e Windows l'app (col tasto del proprio sistema in evidenza),
+// su iPad, telefoni e Linux il browser (l'app esiste solo per Mac e Windows)
+(() => {
+  const ua = navigator.userAgent, tocco = navigator.maxTouchPoints > 1;
+  const os = /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) && !tocco ? 'mac' : '';
+  const bollino = (el, t) => { const b = document.createElement('span'); b.className = 'bollino'; b.textContent = t; el.classList.add('consigliata'); el.prepend(b); };
+  if (os) {
+    bollino(document.getElementById('scheda-app'), os === 'mac' ? 'Per il tuo Mac' : 'Per il tuo PC');
+    const mio = document.querySelector(`#scarica [data-os="${os}"]`); mio.classList.add('primo'); mio.parentNode.prepend(mio);
+    document.getElementById('vai-app').textContent = os === 'mac' ? "Scarica l'app per Mac" : "Scarica l'app per Windows";
+  } else {
+    bollino(document.getElementById('scheda-web'), 'Consigliato qui');
+    document.getElementById('vai-app').textContent = "L'app per Mac e Windows";
+  }
+  // «#app» porta alle schede senza cambiare l'indirizzo (un # nell'indirizzo manderebbe al simulatore al prossimo caricamento)
+  for (const a of document.querySelectorAll('[data-salta]')) a.addEventListener('click', e => { e.preventDefault(); document.getElementById('app').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+})();
+</script>
+</body>
+</html>

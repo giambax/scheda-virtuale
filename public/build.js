@@ -3,7 +3,7 @@
 // Stessa logica di build() in scheda-virtuale/server.js, ma con clang in
 // WebAssembly (YoWASP) e un file system virtuale in memoria.
 
-import { strumenta, PROLOGO } from './strumenta.js?v=20261216-1637';
+import { strumenta, PROLOGO } from './strumenta.js?v=20261222-0805';
 
 // Memoria lineare del WebAssembly (wasm-ld con --stack-first):
 //   0x000000–0x700000  stack (se trabocca si esce sotto lo 0 → errore, come un HardFault)
@@ -99,7 +99,13 @@ export function parseCproject(txt) {
   }
   const se = (cfg.match(/<sourceEntries>([\s\S]*?)<\/sourceEntries>/) || [])[1] || '';
   for (const e of se.matchAll(/name="([^"]*)"/g)) entries.push(e[1]);
-  return { defs: [...defs], incs: [...incs], entries };
+  return { defs: [...defs], incs: [...incs], entries, float: floatAttivo(cfg) };
+}
+// i float nella printf (configurazione Debug, la prima del .cproject): CubeIDE usa newlib-nano, che li ha solo con
+// "-u _printf_float" (spunta in MCU Settings o scritto a mano tra le opzioni del linker) o con la libreria standard
+function floatAttivo(cfg) {
+  const valore = nome => (cfg.match(new RegExp(`<option [^>]*superClass="[^"]*\\.${nome}"[^>]*?\\bvalue="([^"]*)"`)) || [])[1] || '';
+  return valore('nanoprintffloat') === 'true' || /_printf_float/.test(cfg) || /standard/.test(valore('runtimelibrary_c'));
 }
 
 export function readIoc(txt) {
@@ -293,7 +299,7 @@ export async function buildProject(files, sim, hal, cc, log = () => {}, opz = {}
   const common = ['--target=wasm32-wasip1', '-c', '-std=gnu11', '-O1', '-w', '-funsigned-char', '-fno-common', '-fno-strict-aliasing',
     '-Wno-error=implicit-function-declaration', '-Wno-error=implicit-int', '-Wno-error=int-conversion',
     '-Wno-error=incompatible-pointer-types', '-Wno-error=incompatible-function-pointer-types', '-Wno-error=return-type',
-    '-fno-color-diagnostics', '-DSIM_HOST', '-DSIM_WASM', ...defs.map(d => '-D' + d), ...incFlags];
+    '-fno-color-diagnostics', '-DSIM_HOST', '-DSIM_WASM', ...(cp.float === false ? ['-DSIM_NOFLOAT'] : []), ...defs.map(d => '-D' + d), ...incFlags];
 
   // sorgenti dell'utente
   const skip = new Set(['syscalls.c', 'sysmem.c', 'system_stm32f4xx.c']);

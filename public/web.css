@@ -132,3 +132,75 @@ dialog.segn-admin:not([open]) { display: none; }
 .cond-qrbox .cond-qr { width: 180px; height: 180px; image-rendering: pixelated; border-radius: 6px; }
 .cond-mie { width: 100%; }
 .cond-riga { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px solid var(--border); }
+
+/* modo «.c» / «.elf» (elf-pagina.js) */
+.modo-sel { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.modo-sel button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 6px 10px; font-family: var(--mono, ui-monospace, monospace); min-height: 0; }
+.modo-sel button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+#status { white-space: nowrap; }
+.source.elf { color: var(--accent); }
+.source.lento { color: var(--warn); }
+.dbg-macchina { margin-top: 10px; display: grid; gap: 8px; }
+.dbg-macchina summary { cursor: pointer; font-weight: 600; }
+.dbg-reg { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; font-size: 12px; margin-top: 6px; }
+.dbg-reg b { color: var(--muted); font-weight: 500; display: inline-block; min-width: 38px; }
+.dbg-reg .cambiato { color: var(--accent); }
+.dbg-ist { max-height: 320px; overflow: auto; font-size: 12px; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; white-space: pre; }
+.dbg-ist .ist-c { color: var(--muted); margin-top: 6px; font-weight: 600; }
+.dbg-ist .ist-c span { color: var(--text); font-weight: 400; }
+.dbg-ist .qui { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* dentro l'applicazione (app-ponte.js) */
+#app-barra { display: flex; align-items: center; gap: 10px; padding: 6px 14px; background: var(--accent-soft); border-bottom: 1px solid var(--border); font-size: 13px; }
+#app-barra span { flex: 1; min-width: 0; }
+#app-barra.debug { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+#app-guida { max-width: 560px; }
+#app-guida li { margin: 8px 0; }
+.app-guida-pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.nell-app #cartella, .nell-app #btn-condividi { display: none; }
+/* primo avvio guidato (app-benvenuto.js) */
+#app-intro { width: min(600px, calc(100vw - 32px)); max-width: none; border-radius: 14px; padding: 26px 28px; }
+#app-intro h3 { margin: 0 0 10px; font-size: 21px; }
+#app-intro p { margin: 10px 0; line-height: 1.5; }
+#app-intro .intro-marchio { display: block; margin-bottom: 10px; }
+#app-intro .intro-marchio .corpo { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+#app-intro .intro-marchio .mq-pin { stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+#app-intro .intro-marchio .segno { fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+#app-intro .intro-marchio .segno-pieno { fill: var(--accent); }
+#app-intro h3 { letter-spacing: -0.01em; }
+#app-intro::backdrop { background: rgb(0 0 0 / 0.35); backdrop-filter: blur(2px); }
+#app-intro .intro-nota { color: var(--muted); font-size: 13px; }
+#app-intro .intro-scelto { min-height: 20px; margin: 4px 0; }
+#app-intro .intro-scelto.ok { color: var(--accent); font-weight: 600; }
+#app-intro .intro-azione { margin: 12px 0; }
+#app-intro ol { margin: 8px 0; padding-left: 22px; }
+#app-intro li { margin: 9px 0; line-height: 1.45; }
+#app-intro .intro-piede { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+#app-intro .intro-piede > .small:first-child { margin-right: auto; }
+#app-intro .intro-passi { display: flex; gap: 7px; }
+#app-intro .intro-passi .punto { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
+#app-intro .intro-passi .punto.qui { background: var(--accent); }
+#app-intro .intro-passi .punto.fatto { background: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+#app-intro button:disabled { opacity: .4; cursor: not-allowed; }
+
+/* spia del collegamento nell'app (app-ponte.js): verde = tutto a posto, giallo = c'è un passo da fare, rosso = manca qualcosa */
+#app-spia { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 46%; padding: 4px 12px 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+#app-spia b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#app-spia i, #app-spia-d li > i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+#app-spia.verde { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+#app-spia.verde i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+#app-spia.giallo { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+#app-spia.giallo i { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+#app-spia.rosso { border-color: color-mix(in srgb, var(--err) 45%, var(--border)); }
+#app-spia.rosso i { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
+@media (prefers-reduced-motion: no-preference) { #app-spia.verde i { animation: spia-respiro 2.4s ease-in-out infinite; } }
+@keyframes spia-respiro { 50% { box-shadow: 0 0 0 5px var(--ok-soft); } }
+#app-spia-d { width: min(560px, calc(100vw - 32px)); max-width: none; border-radius: 14px; padding: 22px 24px; }
+#app-spia-d ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+#app-spia-d li { display: grid; grid-template-columns: 14px 1fr; column-gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+#app-spia-d li p { grid-column: 2; margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+#app-spia-d li.ok > i { background: var(--ok); }
+#app-spia-d li.avviso > i, #app-spia-d li.attesa > i { background: var(--warn); }
+#app-spia-d li.no > i { background: var(--err); }
+#app-spia-d li.no { border-color: color-mix(in srgb, var(--err) 35%, var(--border)); }

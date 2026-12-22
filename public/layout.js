@@ -119,7 +119,7 @@ bTema.addEventListener('click', () => {
 // Giro guidato al primo avvio (fase Q2: l'interfaccia di oggi), riapribile da «Guida rapida» nel cassetto o dalla guida «?».
 // el: elenco di selettori, vale il primo che si vede; cassetto: il passo mostra un pulsante dentro il cassetto ☰.
 const PASSI = [
-  { el: ['#palette'], t: 'Componenti', p: 'La palette a sinistra ha 10 gruppi (componenti di base, breadboard, LED e diodi, display, transistor, pulsanti ed encoder, motori, sensori, memorie, strumenti da banco) e la casella «Cerca componente». Trascina un componente sulla breadboard o cliccalo e poi clicca dove posarlo: R lo ruota.' },
+  { el: ['#palette'], t: 'Componenti', p: 'Per prima cosa serve un progetto: «＋ Nuovo progetto» al centro (o nel menu ☰). Poi la palette a sinistra ha 10 gruppi (componenti di base, breadboard, LED e diodi, display, transistor, pulsanti ed encoder, motori, sensori, memorie, strumenti da banco) e la casella «Cerca componente». Trascina un componente sulla breadboard o cliccalo e poi clicca dove posarlo: R lo ruota.' },
   { el: ['#bb-preset'], t: 'Preset del banco', p: '▦ Preset: parti da una breadboard già collegata a 3V3/5V e GND, da tre breadboard unite… oppure salva il tuo banco come preset (anche con il codice) e ritrovalo dopo.' },
   { el: ['#bb-svg'], t: 'Fili', p: 'Clicca un foro o un pin della Nucleo, poi l\'arrivo: il filo si fa da solo a 90°, rosso per 5V/3V3, nero per GND. W parte dal foro sotto il mouse, Esc annulla. I nomi dei pin restano leggibili sopra i fili.' },
   { el: ['#sel-esempio'], cassetto: true, t: 'Progetti ed esempi', p: 'Nel menu ☰: ＋ Nuovo, ＋ Da esempio… (15 progetti pronti con codice e circuito montato: LED e pulsante, timer, display, encoder, servo, ADC, UART, I2C, SPI…), 📁 Cartella e 🗜 Zip del progetto CubeIDE, 📂 Collega una cartella per lavorare sui file del disco.' },
@@ -133,7 +133,7 @@ const PASSI = [
 ];
 // col dito (telefono, tablet) gli stessi passi spiegati per il tocco
 const PASSI_TOCCO = [
-  { el: ['#btn-componente', '#palette'], t: 'Componenti', p: 'Tocca ＋ Componente (sul tablet la colonna a sinistra): 10 gruppi e la ricerca. Scegli un componente e tocca la breadboard; ↻ nella barretta in basso lo ruota.' },
+  { el: ['#btn-componente', '#palette'], t: 'Componenti', p: 'Per prima cosa serve un progetto: «＋ Nuovo progetto» al centro (o nel menu ☰). Tocca ＋ Componente (sul tablet la colonna a sinistra): 10 gruppi e la ricerca. Scegli un componente e tocca la breadboard; ↻ nella barretta in basso lo ruota.' },
   { el: ['#bb-preset'], t: 'Preset del banco', p: '▦ Preset: breadboard già collegata a 3V3/5V e GND, tre breadboard unite… o il tuo banco salvato come preset.' },
   { el: ['#bb-svg'], t: 'Fili e vista', p: 'Tocca un foro o un pin della Nucleo, poi l\'arrivo: il filo si fa da solo. Due dita: zoom e spostamento. Tieni premuto un componente per ruotarlo, copiarlo o eliminarlo.' },
   { el: ['#sel-esempio'], cassetto: true, t: 'Progetti ed esempi', p: 'Nel menu ☰: ＋ Nuovo, ＋ Da esempio… (15 progetti pronti con il circuito montato), 🗜 Zip del progetto CubeIDE, 🎓 Classi.' },

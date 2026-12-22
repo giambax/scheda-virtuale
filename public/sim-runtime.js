@@ -28,7 +28,9 @@ class Exit extends Error { constructor(code) { super('exit ' + code); this.code 
 
 // onOut(testo) riceve le righe di eventi; restituisce il codice d'uscita (42 = reset software)
 // onFlush: prima di ogni attesa si manda alla pagina quello che è in coda (es. il debug fermo su una riga)
-export function runSim(module, sab, onOut, onConsole = () => {}, onFlush = () => {}) {
+// elf (modo «.elf», emu.wasm): { flash: Uint8Array, resta } — il programma si copia nella flash dell'emulatore prima di
+// partire; se esce per un reset, elf.flash ed elf.resta tengono flash, RAM e breakpoint per la partenza dopo
+export function runSim(module, sab, onOut, onConsole = () => {}, onFlush = () => {}, elf = null) {
   const h = new Int32Array(sab, 0, 4), ring = new Uint8Array(sab, 16, IN_SZ);
   const dec = new TextDecoder('latin1');
   let mem;
@@ -74,11 +76,25 @@ export function runSim(module, sab, onOut, onConsole = () => {}, onFlush = () =>
   const imports = { sv, wasi_snapshot_preview1: new Proxy(wasi, { get: (t, k) => t[k] || (() => 52) }) };   // 52 = ENOSYS
   const inst = new WebAssembly.Instance(module, imports);
   mem = inst.exports.memory;
+  const x = inst.exports, FLASH_DIM = 512 * 1024, RAM_DIM = 128 * 1024;
+  if (elf) {
+    const f = x.emu_flash();
+    u8().fill(0xFF, f, f + FLASH_DIM);
+    u8().set(elf.flash, f);
+    if (elf.ram) u8().set(elf.ram, x.emu_ram());
+    if (elf.resta) u8().set(elf.resta, x.emu_resta());
+  }
   try {
-    inst.exports._start();
+    x._start();
     return 0;
   } catch (e) {
-    if (e instanceof Exit) return e.code;
+    if (e instanceof Exit) {
+      if (elf) {
+        const pezzo = (p, n) => u8().slice(p, p + n);
+        elf.flash = pezzo(x.emu_flash(), FLASH_DIM); elf.ram = pezzo(x.emu_ram(), RAM_DIM); elf.resta = pezzo(x.emu_resta(), x.emu_resta_dim());
+      }
+      return e.code;
+    }
     throw e;
   }
 }

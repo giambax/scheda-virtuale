@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Scheda Virtuale STM32</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='2' fill='%23222' transform='rotate(45 16 16)'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%233ddc84'/%3E%3C/svg%3E">
+<link rel="icon" href="icone/icona.svg" type="image/svg+xml">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem('sv-tema') || 'dark'; } catch { document.documentElement.dataset.theme = 'dark'; }</script>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0a0a0b">
 <link rel="apple-touch-icon" href="icone/icona-180.png">
-<link rel="stylesheet" href="style.css?v=20261216-1637">
-<link rel="stylesheet" href="web.css?v=20261216-1637">
-<link rel="stylesheet" href="mobile.css?v=20261216-1637">
+<link rel="stylesheet" href="style.css?v=20261222-0805">
+<link rel="stylesheet" href="web.css?v=20261222-0805">
+<link rel="stylesheet" href="mobile.css?v=20261222-0805">
 <script>
 /* Service worker: tiene il sito in cache (funziona anche senza Internet) e aggiunge le
  * intestazioni COOP/COEP che servono alla simulazione (SharedArrayBuffer). La prima
  * volta la pagina si ricarica una volta da sola per passare dal service worker. */
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !location.hash.startsWith('#app=')) {
   navigator.serviceWorker.register('../sw.js').then(reg => {
     if (!self.crossOriginIsolated) {
       let tries = +(sessionStorage.getItem('sv-ricarica') || 0);
@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 <header class="top">
   <button id="btn-cassetto" class="ghost icona" type="button" title="Progetti, account, zip, condividi (☰)" aria-controls="cassetto">☰</button>
   <div class="brand">
-    <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="2" fill="currentColor" transform="rotate(45 16 16)"/><circle cx="16" cy="16" r="3.6" fill="var(--led)"/></svg>
+    <img src="icone/icona.svg" width="22" height="22" alt="" class="marchio">
     <span>Scheda Virtuale</span><small>NUCLEO-F401RE</small>
   </div>
   <div class="now">
@@ -306,10 +306,12 @@ if ('serviceWorker' in navigator) {
 
       <section data-id="schema"><h3>Schema elettrico</h3>
         <ul>
-          <li>La vista <b>Schema</b> (tasto <kbd>V</kbd>) disegna lo stesso circuito in simboli IEC, sempre sincronizzato con la breadboard.</li>
-          <li>Trascina simboli, masse e alimentazioni; trascina un tratto di filo per piegarlo; <kbd>R</kbd> ruota; doppio clic torna alla posizione automatica; <b>Disponi</b> rimette tutto in ordine; i fili si possono colorare come sulla breadboard.</li>
-          <li>Con lo strumento <b>Filo</b> (<kbd>W</kbd>) collegando due piedini nello schema crei un filo vero sulla breadboard. Dalla palette puoi posare componenti anche nello schema.</li>
-          <li><b>PNG</b> scarica lo schema (o il montaggio) su fondo bianco, per le relazioni.</li>
+          <li>La vista <b>Schema</b> (tasto <kbd>V</kbd>) è un vero editor, come Multisim: puoi fare tutto il circuito da qui, senza toccare la breadboard. Schema e breadboard restano sempre lo stesso circuito.</li>
+          <li><b>Fili:</b> clic su un piedino e clic su un altro. Clic su un filo mentre ne stai tirando uno = nodo; doppio clic su un filo = nodo; clic su un nodo = filo che parte da lì; <kbd>Maiusc</kbd>+clic su un nodo lo toglie. <kbd>Esc</kbd> o clic sul vuoto annulla. Trascina il tratto di mezzo di un filo per spostarlo.</li>
+          <li><b>Componenti:</b> dalla palette li posi nel punto cliccato. Clic sceglie, trascina sposta, <kbd>R</kbd> ruota, <kbd>Canc</kbd> elimina (con i suoi fili), <kbd>⌘C</kbd> <kbd>⌘V</kbd> copia e incolla, <kbd>⌘Z</kbd> annulla. GND, +5V e +3V3 dalla barra.</li>
+          <li><b>Vista:</b> rotella = zoom dove sta il mouse, trascina sul vuoto = sposta, <b>−</b> / <b>Adatta</b> / <b>+</b>. Funziona anche mentre il programma gira.</li>
+          <li><b>Mentre gira:</b> i LED si accendono, l'LCD scrive, il pulsante si preme col mouse, l'encoder fa uno scatto a ogni clic (<kbd>Maiusc</kbd> = indietro) o con la rotella. Il pallino di ogni pin della scheda dice cosa fa: pieno = uscita (rosso alta, blu bassa), vuoto = ingresso (bordo rosso se legge 1, blu se legge 0), viola funzione alternativa (UART, I2C, SPI, timer), verde analogico, arancio alimentazione.</li>
+          <li>In basso gli <b>avvisi</b>: pin flottante, LED senza resistenza, LCD senza alimentazione o contrasto. <b>Disponi</b> rimette tutto in ordine, <b>Colori breadboard</b> colora i fili come sul banco, <b>PNG</b> scarica lo schema su fondo bianco, per le relazioni.</li>
         </ul>
       </section>
 
@@ -367,6 +369,26 @@ if ('serviceWorker' in navigator) {
           <li>Serve l'account. Ognuno vede solo le sue consegne; il prof solo le sue classi.</li>
         </ul>
       </section>
+
+      <section data-id="modo-elf"><h3>Modo .c e modo .elf</h3>
+        <p>Accanto ad <b>▶ Avvia</b> si sceglie cosa far girare. In alto si legge sempre quale dei due è in esecuzione.</p>
+        <ul>
+          <li><b>.c</b>: il sito ricompila i tuoi sorgenti e simula la HAL. È il modo di partenza: scrivi, premi Avvia, provi.</li>
+          <li><b>.elf</b>: il sito esegue il <b>file compilato da STM32CubeIDE</b> (<code>Debug/nome.elf</code>), cioè lo stesso codice macchina che andrebbe sulla scheda, con la HAL vera. Con <b>📂 cartella collegata</b> lo trova da solo e lo ricarica quando rifai Build; altrimenti <b>Scegli .elf…</b> nel menu ☰, o trascinalo sulla pagina.</li>
+          <li>Breadboard, strumenti, seriale e dispositivi sono gli stessi nei due modi. Anche <b>⏯ Debug</b>: nel modo .elf ci sono in più i registri del processore e le istruzioni macchina.</li>
+          <li><b>Cosa c'è nell'emulatore</b>: clock, GPIO, EXTI, interrupt, SysTick, timer (PWM, encoder, input capture), USART, ADC, I2C e SPI come master, DMA, flash, CRC, watchdog IWDG. <b>Cosa non c'è</b>: RTC, WWDG, USB, SDIO, I2S, I2C e SPI come slave. Se il programma le usa, il Registro dice quale e in che punto.</li>
+          <li>I tempi sono contati in cicli di clock, ma non sono identici alla scheda al microsecondo. Se un programma è troppo pesante per il tuo computer, in alto compare la percentuale di velocità.</li>
+        </ul></section>
+      <section data-id="app"><h3>App per il debug da STM32CubeIDE</h3>
+        <p>Il sito da solo non può parlare con CubeIDE. L'<b>app Scheda Virtuale</b> sì: fa girare il tuo progetto come qui, e CubeIDE ci si collega come a una Nucleo vera (breakpoint, passi, variabili, registri), mentre LED, LCD e pulsanti si vedono nella finestra dell'app. Nell'app la <b>spia</b> in alto a sinistra dice se è tutto collegato (verde) o quale passo manca (giallo o rosso): cliccala per sapere cosa fare. Scarichi e video anche nella <a href="../?home">pagina iniziale</a>.</p>
+        <ul>
+          <li><b>Mac</b> (macOS 13 o più nuovo): <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/Scheda-Virtuale-Mac.zip">Scheda-Virtuale-Mac.zip</a>. Scompatta e sposta «Scheda Virtuale» in Applicazioni. L'app non è firmata da Apple, quindi la prima volta macOS la blocca: apri <b>Impostazioni di Sistema ▸ Privacy e sicurezza</b>, in fondo premi <b>Apri comunque</b> accanto a «Scheda Virtuale» e conferma. Serve una volta sola.</li>
+          <li><b>Windows</b> 10 e 11: <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/Scheda-Virtuale-Windows.zip">Scheda-Virtuale-Windows.zip</a>. Scompatta in una cartella tua (non lasciarla dentro lo zip) e apri «Scheda Virtuale.cmd». Se Windows mostra «PC protetto da Windows»: <b>Ulteriori informazioni</b> ▸ <b>Esegui comunque</b>. Al primo avvio prepara il programma (qualche secondo). La versione per Windows è nuova e finora è stata provata meno di quella per Mac: se qualcosa non va, scrivilo con <b>Segnala</b>.</li>
+          <li>Al primo avvio l'app ti guida: scegli la cartella del progetto che hai aperto in CubeIDE, poi in CubeIDE fai Build, <b>Refresh</b> (F5) e avvia una volta <b>GDB Hardware Debugging ▸ «nome scheda virtuale»</b>. Da lì in poi il progetto è nel menu dello scarabeo; per un progetto nuovo basta sceglierlo nell'app e fare Refresh.</li>
+          <li>Se usi iCloud o OneDrive e vedi cartelle doppie del tipo «lcd 2», scegli l'originale: l'app avvisa quando il nome della cartella e quello del progetto non coincidono.</li>
+          <li>Video di poco più di un minuto con i passi: <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/scheda-virtuale-mac.mp4">per Mac</a> · <a href="https://github.com/giambax/scheda-virtuale/releases/latest/download/scheda-virtuale-windows.mp4">per Windows</a>.</li>
+          <li>L'app lavora solo sul tuo computer (127.0.0.1): non apre niente verso Internet e nel progetto scrive solo il file «nome scheda virtuale.launch».</li>
+        </ul></section>
 
       <section data-id="scheda-vera"><h3>Scheda vera via USB</h3>
         <ul>
@@ -602,6 +624,6 @@ if ('serviceWorker' in navigator) {
     <button type="button" onclick="this.closest('dialog').close()">Chiudi</button>
   </div>
 </dialog>
-<script type="module" src="local-server.js?v=20261216-1637"></script>
+<script type="module" src="local-server.js?v=20261222-0805"></script>
 </body>
 </html>

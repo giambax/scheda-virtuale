@@ -3,19 +3,20 @@
 // ascoltano /api/events. Qui fetch ed EventSource vengono intercettati e la
 // stessa API è fatta con IndexedDB (progetti per nome utente), un worker che
 // compila (clang in WebAssembly) e un worker che esegue la scheda.
-import { autoDevices, cleanDevices, makeDevice, deviceSimLines, pinPP, DEV_TYPES } from './devlogic.js?v=20261216-1637';
-import { makeInput, writeInput } from './sim-runtime.js?v=20261216-1637';
-import { readIoc, pinsFromMainH, mcuDefine } from './build.js?v=20261216-1637';
+import { autoDevices, cleanDevices, makeDevice, deviceSimLines, pinPP, DEV_TYPES } from './devlogic.js?v=20261222-0805';
+import { makeInput, writeInput } from './sim-runtime.js?v=20261222-0805';
+import { readIoc, pinsFromMainH, mcuDefine } from './build.js?v=20261222-0805';
+import { DebugElf, Motore, Elf, traduci } from './elf-debug.js?v=20261222-0805';
 import { unzipSync, zipSync } from '../vendor/fflate/esm/browser.js';
 
 const dec = new TextDecoder();
 
-import * as CFG from './config.js?v=20261216-1637';
-import { supabaseRemote, fintoRemote, leggiCorto } from './remote.js?v=20261216-1637';
-import { sincronizza } from './sync.js?v=20261216-1637';
-import { leggiLink, esercizioPulito } from './link.js?v=20261216-1637';
-import { pulisciBreadboard, daSalvare } from './circuito.js?v=20261216-1637';
-import { progettoCubeIDE } from './cubeide.js?v=20261216-1637';
+import * as CFG from './config.js?v=20261222-0805';
+import { supabaseRemote, fintoRemote, leggiCorto } from './remote.js?v=20261222-0805';
+import { sincronizza } from './sync.js?v=20261222-0805';
+import { leggiLink, esercizioPulito } from './link.js?v=20261222-0805';
+import { pulisciBreadboard, daSalvare } from './circuito.js?v=20261222-0805';
+import { progettoCubeIDE } from './cubeide.js?v=20261222-0805';
 
 // ------------------------------------------------------------------
 // Utente e progetti in IndexedDB.
@@ -35,7 +36,14 @@ if (CORTO) {
   LINK = r ? leggiLink(`#${r.tipo}=${r.dati}`) : { errore: 'Questo link corto non c\'è (più): chi l\'ha creato può averlo revocato, o è stato copiato male.' };
 } else LINK = leggiLink(location.hash);
 const ANTEPRIMA = !!LINK && !LINK.errore;
-let ACCOUNT = CFG.HA_ACCOUNT && !ANTEPRIMA;
+const APP = /^#app=[\w-]{16,}$/.test(location.hash);        // dentro l'applicazione (app-ponte.js): niente account
+let ACCOUNT = CFG.HA_ACCOUNT && !ANTEPRIMA && !APP;
+// nell'app la finestra resta spesso coperta da CubeIDE: lì il browser ferma i fotogrammi, ma il circuito della breadboard deve continuare
+if (APP) {
+  const raf = window.requestAnimationFrame.bind(window), via = window.cancelAnimationFrame.bind(window), t = new Map();
+  window.requestAnimationFrame = f => { const vai = x => { if (!t.has(id)) return; clearTimeout(t.get(id)); t.delete(id); via(id); f(x); }, id = raf(vai); t.set(id, setTimeout(() => vai(performance.now()), 80)); return id; };
+  window.cancelAnimationFrame = id => { clearTimeout(t.get(id)); t.delete(id); via(id); };
+}
 // ospite ("Continua come ospite"): tutto il sito, ma niente si salva — progetti solo in memoria (MEM),
 // nessuna scrittura in IndexedDB né in localStorage; ricaricando o chiudendo la scheda si perde tutto
 let OSPITE = false;
@@ -43,6 +51,7 @@ const MEM = { progetti: new Map(), eliminati: new Map() };
 let user = '', shown = '';
 let remote = null, account = null;   // con account: remote.js e {id, username, email}
 if (ANTEPRIMA) user = shown = 'link:' + hashStr(location.hash);
+else if (APP) user = shown = 'app';
 else if (!ACCOUNT) try { user = shown = localStorage.getItem('sv-utente') || ''; } catch {}
 
 function openDb() {
@@ -213,6 +222,8 @@ async function controllaCartella(nome) {
 // (più progetti), uno zip fatto su Windows (\ nei nomi) o un progetto "sciolto" con
 // solo i .c/.h e il .ioc. Header CMSIS/HAL e Debug/ non si tengono: li dà il sito.
 const SKIP_DIR = /(^|\/)(Drivers|Middlewares|Debug|Release|__MACOSX|\.settings|\.metadata)\//;
+// le righe del simulatore arrivano lette byte per byte (latin1): negli avvisi si rimettono a posto accenti e virgolette
+const accenti = s => { try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(s, c => c.charCodeAt(0))); } catch { return s; } };
 const USEFUL = f => /\.(c|h)$/.test(f) || /(^|\/)[^/]+\.ioc$/.test(f) || /(^|\/)\.cproject$/.test(f) || /(^|\/)\.(scheda-virtuale|esercizio|breadboard)\.json$/.test(f);
 const base = f => f.split('/').pop();
 
@@ -357,8 +368,9 @@ function absorb(line) {
       snap.uart[k] = ((snap.uart[k] || '') + (line[0] === 'P' ? parts[1] : parts[2])).slice(-60000);
       break;
     }
-    case 'X': log('warn', line.slice(2)); return false;
-    case 'E': log('error', line.slice(2)); return false;
+    case 'X': log('warn', ELF ? traduci(accenti(line.slice(2)), ELF.simboli) : accenti(line.slice(2))); return false;
+    case 'E': log('error', ELF ? traduci(accenti(line.slice(2)), ELF.simboli) : line.slice(2)); return false;
+    case 'a': if (ELF) ELF.motore.riga(line); return false;
     case 'S': log('stub', line.slice(2)); return false;
     case 'L': log('info', line.slice(2)); return false;
     case 'Z': case 'H': return false;
@@ -371,7 +383,7 @@ function absorb(line) {
 
 // ------------------------------------------------------------------
 // Compilatore (worker che resta vivo: il clang da ~100 MB si carica una volta sola)
-const compiler = new Worker(new URL('./compiler-worker.js?v=20261216-1637', import.meta.url), { type: 'module' });
+const compiler = new Worker(new URL('./compiler-worker.js?v=20261222-0805', import.meta.url), { type: 'module' });
 let compSeq = 0;
 const compPending = new Map();
 let compReady = false;
@@ -416,14 +428,65 @@ async function devicesOf(nome) {
   return { devices: autoDevices(iocOf(rec)), auto: true };
 }
 
-function startSim(wasm) {
+// Modo «.elf»: il programma compilato da CubeIDE, eseguito dall'emulatore del Cortex-M4 (emu.wasm, sim/emu.c).
+// ELF = quello in esecuzione: { nome, quando, vecchio, simboli (dwarf.js), motore, dbg, porta: { flash, ram, resta } }
+let ELF = null, emuMod = null;
+const modoDi = id => { try { return localStorage.getItem('sv-modo:' + id) === 'elf' ? 'elf' : 'c'; } catch { return 'c'; } };
+const caricaEmu = () => emuMod ||= fetch(new URL('./emu.wasm?v=20261222-0805', import.meta.url)).then(r => { if (!r.ok) throw new Error('emulatore non scaricato (' + r.status + ')'); return r.arrayBuffer(); }).then(b => WebAssembly.compile(b)).catch(e => { emuMod = null; throw e; });
+// l'.elf di un progetto: quello della cartella collegata (Debug/…), oppure quello scelto a mano e salvato col progetto
+async function trovaElf(id) {
+  if (CARTELLA.prog.has(id)) { const e = await window.SV.cartella.elf(id); if (e) return { ...e, da: 'cartella' }; }
+  const rec = await dbGet(id);
+  return rec && rec.elf ? { ...rec.elf, da: 'file' } : null;
+}
+const erroreElf = (t) => { log('error', t); setStatus('error', { buildErrors: [{ file: '', line: 0, msg: t }] }); return { ok: false, errors: [{ file: '', line: 0, msg: t }] }; };
+async function runElf(id, debug) {
+  const rec = await dbGet(id), inf = info(rec);
   stopSim();
+  setStatus('building', { project: { id: inf.id, name: inf.name, workspace: inf.workspace, path: inf.path }, source: 'ui', buildErrors: [], debug, modo: 'elf', elf: null });
+  try {
+    const f = await trovaElf(id);
+    if (!f) return erroreElf(CARTELLA.prog.has(id) ? 'Modo .elf: nella cartella Debug di questo progetto non c\'è ancora un .elf. In CubeIDE premi Build (il martello).' : 'Modo .elf: scegli il file .elf con «Scegli .elf…», o trascinalo sulla pagina (è nella cartella Debug del progetto CubeIDE).');
+    const { daElf, controlla } = await import('./scheda-vera.js?v=20261222-0805');
+    const im = daElf(f.buf), no = controlla(im).filter(c => !c.ok);
+    if (no.length) return erroreElf(`${f.nome}: ${no.map(c => c.testo).join('; ')}`);
+    const wasm = await caricaEmu(), simboli = new Elf(new Uint8Array(f.buf));
+    const motore = new Motore(l => simWrite(l));
+    ELF = { nome: f.nome, quando: f.quando, vecchio: f.vecchio, da: f.da, simboli, motore, dbg: null, immagine: im.img, porta: { flash: im.img } };
+    log('info', `Modo .elf: eseguo ${f.nome} (${(im.img.length / 1024).toFixed(1).replace('.', ',')} KB, compilato ${new Date(f.quando).toLocaleString('it-IT')}) con l'emulatore del Cortex-M4`);
+    if (f.vecchio) log('warn', 'I sorgenti sono stati salvati dopo questo .elf: per vedere le modifiche rifai Build in CubeIDE.');
+    if (!simboli.righe.length) log('warn', 'Questo .elf non ha le informazioni di debug (-g): il programma gira, ma senza righe C e variabili.');
+    setStatus('building', { elf: { nome: f.nome, quando: f.quando, vecchio: !!f.vecchio, da: f.da } });
+    if (debug) {
+      ELF.dbg = new DebugElf(simboli, motore, Object.keys(rec.files), l => { for (const x of l) snap.Y[x.split(' ')[1]] = x; send('sim', { lines: l }); });
+      send('dbg', { tipo: 'mappa', mappa: ELF.dbg.mappa() });
+    }
+    startSim(wasm, ELF, true);
+    return { ok: true, errors: [], stubs: [] };
+  } catch (e) { return erroreElf('Modo .elf: ' + (e && e.message || e)); }
+}
+// un programma troppo pesante per girare in tempo reale: lo si dice (se no i tempi sembrano sbagliati)
+let ritmo = null;
+setInterval(() => {
+  const ms = snap.T ? +snap.T.split(' ')[1] : 0, ora = performance.now();
+  if (!sim || !ELF || state.paused || state.status !== 'running' || (ELF.dbg && ELF.motore.fermo) || document.visibilityState !== 'visible' || !ritmo || ritmo.s !== sim || ms < ritmo.ms) { ritmo = sim && ELF ? { s: sim, ms, ora, v: state.speed, lenti: 0 } : null; if (state.ritmo) setStatus(state.status, { ritmo: 0 }); return; }
+  if (ora - ritmo.ora < 2900) return;
+  const r = (ms - ritmo.ms) / (ora - ritmo.ora) / state.speed, lento = ritmo.v === state.speed && r < 0.93;
+  ritmo = { s: sim, ms, ora, v: state.speed, lenti: lento ? ritmo.lenti + 1 : 0 };
+  const nuovo = ritmo.lenti >= 2 ? Math.round(r * 100) : 0;
+  if (nuovo && !state.ritmo) log('warn', `Il programma tiene occupato il processore di continuo e questo computer non riesce a emularlo a ${String(state.speed).replace('.', ',')}×: va al ${nuovo}% della velocità scelta. I tempi simulati restano giusti, ma passano più lentamente.`);
+  if (!!nuovo !== !!state.ritmo) setStatus(state.status, { ritmo: nuovo });
+}, 1000);
+
+function startSim(wasm, elf = null, nuovo = false) {
+  stopSim();
+  ELF = elf;
   snap = { ...freshSnapshot(), log: snap.log };
   send('reset', {});
   state.startedAt = Date.now();
   state.paused = false;
   const sab = makeInput();
-  const worker = new Worker(new URL('./sim-worker.js?v=20261216-1637', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./sim-worker.js?v=20261222-0805', import.meta.url), { type: 'module' });
   const s = { worker, sab };
   sim = s;
   let buf = '', batch = [], flushT = null;
@@ -445,7 +508,11 @@ function startSim(wasm) {
       flush();
       sim = null;
       worker.terminate();
-      if (m.exit === 42) { log('info', 'Reset software (NVIC_SystemReset): riavvio'); startSim(wasm); return; }
+      if (m.exit === 42 || (elf && m.exit === 43)) {
+        if (m.exit === 42) log('info', 'Reset software (NVIC_SystemReset): riavvio');
+        if (elf) { elf.porta = m.elf; elf.motore.fermo = null; if (elf.dbg) elf.dbg.stato = null; }                  // flash, RAM e breakpoint restano, come sulla scheda
+        startSim(wasm, elf); return;
+      }
       log(m.exit ? 'error' : 'info', `Simulazione terminata (codice ${m.exit})`);
       setStatus('stopped');
     } else if (m.trap) {
@@ -460,10 +527,15 @@ function startSim(wasm) {
   // prima i comandi (velocità, dispositivi), poi parte: la scheda li legge all'avvio
   if (state.speed !== 1) writeInput(sab, [`S ${state.speed}`]);
   drivenPins = [];
-  const go = () => worker.postMessage({ wasm, sab });
+  if (elf) {
+    const t = elf.simboli.simbolo('uwTick');
+    if (t) writeInput(sab, ['A t ' + t.toString(16)]);
+    if (nuovo && elf.dbg) elf.dbg.inizia();
+  }
+  const go = () => worker.postMessage({ wasm, sab, elf: elf && elf.porta });
   // dispositivi I2C/SPI e sensori della breadboard (bus.js) prima di partire
-  const bus = () => { if (state.project && window.bbSimLines) writeInput(sab, window.bbSimLines(state.project.id)); };
-  if (state.project) devicesOf(state.project.id).then(r => { pushDevices(r.devices); bus(); go(); }); else go();
+  const bus = async () => { if (state.project && window.bbSimLines) writeInput(sab, await window.bbSimLines(state.project.id)); };
+  if (state.project) devicesOf(state.project.id).then(async r => { pushDevices(r.devices); await bus(); if (sim === s) go(); }); else go();
   setStatus('running', { buildErrors: [] });
 }
 
@@ -471,12 +543,13 @@ async function runProject(id, debug = false) {
   const rec = await dbGet(id);
   if (!rec) return { ok: false, errors: [{ file: '', line: 0, msg: 'Progetto non trovato' }] };
   const inf = info(rec);
+  if (modoDi(id) === 'elf') return runElf(id, debug);
   if (!inf.supported) {
     log('error', `${inf.name}: micro "${inf.mcu || '?'}" non supportato (per ora solo STM32F4, es. NUCLEO-F401RE)`);
     return { ok: false, errors: [{ file: '', line: 0, msg: 'Micro non supportato: ' + (inf.mcu || 'sconosciuto') }] };
   }
   stopSim();
-  setStatus('building', { project: { id: inf.id, name: inf.name, workspace: inf.workspace, path: inf.path }, source: 'ui', buildErrors: [], debug });
+  setStatus('building', { project: { id: inf.id, name: inf.name, workspace: inf.workspace, path: inf.path }, source: 'ui', buildErrors: [], debug, modo: 'c', elf: null, ritmo: 0 });
   log('info', `Compilo ${inf.name}${debug ? ' per il debug' : ''}` + (compReady ? '' : ' (prima scarico il compilatore)'));
   // doppioni creati da iCloud ("main 2.c" accanto a "main.c"): si compilano tutti e due → "multiple definition"
   for (const k of Object.keys(rec.files)) { const m = k.match(/^(.*) \d+(\.[ch])$/); if (m && rec.files[m[1] + m[2]]) log('warn', `${k} sembra un doppione di ${m[1] + m[2]} creato da iCloud: se il compilatore dice «multiple definition», eliminalo dalla cartella (in CubeIDE dà lo stesso errore).`); }
@@ -528,7 +601,7 @@ function localAdapter() {
         await dbPut(cur);
         return;
       }
-      const nuovo = { utente: user, nome: rec.nome, files: toBytes(rec.files), devices: rec.devices ?? null, sync: rec.sync, modified: cur && old === rec.nome && !rec.sync.dirty ? cur.modified : Date.now() };
+      const nuovo = { utente: user, nome: rec.nome, files: toBytes(rec.files), devices: rec.devices ?? null, ...(cur && cur.elf ? { elf: cur.elf } : {}), sync: rec.sync, modified: cur && old === rec.nome && !rec.sync.dirty ? cur.modified : Date.now() };
       await dbPut(nuovo);
       seen.set(rec.nome, nuovo.modified);
       if (old && old !== rec.nome) { await dbDel(old); seen.delete(old); }
@@ -574,6 +647,8 @@ async function handle(url, body) {
     case '/api/run': return runProject(body.id, !!body.debug);
     case '/api/stop': stopSim(); setStatus('stopped'); return { ok: true };
     case '/api/reset':
+      if (ELF && sim) { log('info', 'Reset'); if (ELF.dbg) ELF.dbg.riparti(); ELF.motore.reset(false); return { ok: true }; }
+      if (ELF) return runElf(state.project.id, state.debug);
       if (lastWasm && state.project) { log('info', 'Reset'); startSim(lastWasm); return { ok: true }; }
       return { error: 'niente da resettare' };
     case '/api/cmd': {
@@ -582,7 +657,7 @@ async function handle(url, body) {
         if (l[0] === 'S') state.speed = parseFloat(l.slice(1)) || 1;
         if (l[0] === 'P') { state.paused = l.trim().endsWith('1'); send('status', { state: { ...state } }); }
       }
-      simWrite(lines);
+      simWrite(ELF ? lines.filter(l => !(l[0] === 'B' || l[0] === 'Z') || (ELF.dbg && !ELF.dbg.comando(l))) : lines);
       return { ok: true, running: !!sim };
     }
     case '/api/devices': {
@@ -633,6 +708,22 @@ window.EventSource = class {
 // ------------------------------------------------------------------
 // Funzioni per la parte nuova dell'interfaccia (web-ui.js)
 window.SV = {
+  // modo «.elf» (elf-pagina.js): scelta per progetto, .elf scelto a mano, istruzioni macchina
+  elf: {
+    modo: id => modoDi(id),
+    scegliModo(id, m) { try { localStorage.setItem('sv-modo:' + id, m); } catch {} },
+    trova: id => trovaElf(id),
+    async salva(id, file) {
+      const buf = await file.arrayBuffer(), { daElf } = await import('./scheda-vera.js?v=20261222-0805');
+      daElf(buf);                                      // se non è un .elf per STM32 si ferma qui col motivo
+      if (CARTELLA.prog.has(id)) throw new Error('questo progetto è collegato alla cartella: il .elf si prende da lì (Debug)');
+      const rec = await dbGet(id);
+      if (!rec) throw new Error('prima scegli o crea un progetto');
+      rec.elf = { nome: file.name, buf, quando: file.lastModified || Date.now() };
+      await dbPut(rec);
+    },
+    get ora() { return ELF; },
+  },
   get user() { return user; },
   get compStato() { return compStato; },
   setUser(n) { user = shown = n; try { localStorage.setItem('sv-utente', n); } catch {} },
@@ -646,7 +737,7 @@ window.SV = {
     // handle: dal selettore (o una cartella OPFS nelle prove)
     async collega(h) {
       CARTELLA.radice = h; CARTELLA.nome = h.name || 'cartella';
-      if (!OSPITE) await tx('readwrite', s => s.put({ utente: user, h }), 'cartelle');
+      if (!OSPITE && !h.app) await tx('readwrite', s => s.put({ utente: user, h }), 'cartelle');
       return caricaCartella();
     },
     // all'avvio: l'handle salvato e il permesso (granted: si carica subito; prompt: serve un clic)
@@ -686,6 +777,8 @@ window.SV = {
       const sorgenti = Math.max(0, ...Object.entries(p.file).filter(([r]) => /\.(c|h|ioc)$/.test(r)).map(([, x]) => x.mtime));
       return { nome: migliore.rel, buf: await migliore.f.arrayBuffer(), quando: migliore.f.lastModified, vecchio: sorgenti > migliore.f.lastModified };
     },
+    // solo la data del .elf, per accorgersi che CubeIDE l'ha ricompilato
+    async elfQuando(nome) { const e = await this.elf(nome).catch(() => null); return e ? { quando: e.quando, dim: e.buf.byteLength } : null; },
     // "Copia nel mio account": un progetto normale con gli stessi file (nome libero)
     async copia(nome) {
       const p = CARTELLA.prog.get(nome);
@@ -746,7 +839,7 @@ window.SV = {
   // progetto nuovo dal modello Nucleo-F401RE (modello/nucleo-f401re.json)
   // esempio: id di public/esempi (progetto pronto con il circuito della breadboard)
   async newProject(nome, esempio) {
-    const m = await (await fetch(esempio ? `esempi/${encodeURIComponent(esempio)}.json?v=20261216-1637` : 'modello/nucleo-f401re.json?v=20261216-1637')).json();
+    const m = await (await fetch(esempio ? `esempi/${encodeURIComponent(esempio)}.json?v=20261222-0805` : 'modello/nucleo-f401re.json?v=20261222-0805')).json();
     nome = await freeName(nome || m.nome);
     const enc = new TextEncoder(), files = {};
     for (const [k, v] of Object.entries(m.files)) {
@@ -900,7 +993,7 @@ if (ANTEPRIMA) await preparaAnteprima();
 else if (ACCOUNT) {
   // account online: accesso/iscrizione prima di tutto il resto (auth.js)
   remote = CFG.BACKEND === 'finto' ? fintoRemote(CFG) : await supabaseRemote(CFG);
-  const { accedi } = await import('./auth.js?v=20261216-1637');
+  const { accedi } = await import('./auth.js?v=20261222-0805');
   account = await accedi(remote);
   if (account && account.ospite) {
     // localStorage dell'ospite: solo in memoria (temi, schede, guida… non restano nel browser)
@@ -927,24 +1020,26 @@ else if (ACCOUNT) {
 }
 const salvato = ANTEPRIMA ? null : await salvaDaAnteprima();
 const portati = ACCOUNT ? await portaDaOspite() : [];
-for (const s of ['term-seriale.js?v=20261216-1637', 'devices.js?v=20261216-1637', 'nucleo.js?v=20261216-1637', 'app.js?v=20261216-1637', 'analizzatore.js?v=20261216-1637', 'web-ui.js?v=20261216-1637']) await loadScript(s);
-await import('./editor.js?v=20261216-1637');
-await import('./scheda-vera.js?v=20261216-1637');
-await import('./preset.js?v=20261216-1637');
-await import('./guida.js?v=20261216-1637');
-await import('./classi.js?v=20261216-1637');
-await import('./condividi.js?v=20261216-1637');
-await import('./debug.js?v=20261216-1637');
-await import('./breadboard.js?v=20261216-1637');
-await import('./segnala.js?v=20261216-1637');
-await import('./schema.js?v=20261216-1637');
-await import('./layout.js?v=20261216-1637');
-await import('./aggiorna.js?v=20261216-1637');
-await import('./cartella.js?v=20261216-1637');
-await import('./tocco.js?v=20261216-1637');
+for (const s of ['term-seriale.js?v=20261222-0805', 'devices.js?v=20261222-0805', 'nucleo.js?v=20261222-0805', 'app.js?v=20261222-0805', 'analizzatore.js?v=20261222-0805', 'web-ui.js?v=20261222-0805']) await loadScript(s);
+await import('./editor.js?v=20261222-0805');
+await import('./scheda-vera.js?v=20261222-0805');
+await import('./preset.js?v=20261222-0805');
+await import('./guida.js?v=20261222-0805');
+await import('./classi.js?v=20261222-0805');
+await import('./condividi.js?v=20261222-0805');
+await import('./debug.js?v=20261222-0805');
+await import('./breadboard.js?v=20261222-0805');
+await import('./segnala.js?v=20261222-0805');
+await import('./schema.js?v=20261222-0805');
+await import('./layout.js?v=20261222-0805');
+await import('./aggiorna.js?v=20261222-0805');
+await import('./cartella.js?v=20261222-0805');
+await import('./elf-pagina.js?v=20261222-0805');
+await import('./tocco.js?v=20261222-0805');
+if (APP) await import('./app-ponte.js?v=20261222-0805');
 if (LINK && LINK.errore) alert(LINK.errore);
 if (portati.length) { log('info', `Portati nel tuo account dalla sessione da ospite: ${portati.join(', ')}`); await loadProjects(); await selectProject(portati[0]); }
-if (OSPITE) await import('./ospite.js?v=20261216-1637');
+if (OSPITE) await import('./ospite.js?v=20261222-0805');
 if (ANTEPRIMA || salvato) {
   await loadProjects();
   await selectProject(ANTEPRIMA ? LINK.nome : salvato);

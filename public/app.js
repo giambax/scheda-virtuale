@@ -598,9 +598,9 @@ function onState(st) {
   const pill = $('#status');
   const s = st.paused && st.status === 'running' ? 'paused' : st.status;
   pill.className = 'pill ' + s;
-  pill.textContent = s === 'paused' ? 'In pausa' : STATUS_TXT[st.status] || st.status;
+  pill.textContent = s === 'paused' ? 'In pausa' : st.modo === 'elf' && s === 'error' ? 'Il .elf non parte' : st.modo === 'elf' && s === 'building' ? 'Carico il .elf…' : STATUS_TXT[st.status] || st.status;
   $('#projname').textContent = st.project ? st.project.name : '';
-  $('#source').textContent = st.project ? (st.source === 'ide' ? 'lanciato da CubeIDE' : st.source === 'cubeide-build' ? 'compilato in CubeIDE' : '') : '';
+  if (window.SVelf) SVelf.disegna();      // #source: cosa si esegue (sorgenti .c o file .elf)
   $('#auto').checked = !!st.auto;
   $('#safari').checked = st.openSafari !== false;
   if (st.platform === 'win32' && !document.body.classList.contains('win')) {
@@ -626,7 +626,7 @@ function updateButtons() {
   const sel = S.projects.find(p => p.id === S.selId);
   const live = st === 'running';
   $('#btn-run').disabled = !sel || !sel.supported || st === 'building';
-  $('#btn-run').textContent = S.server.project && S.server.project.id === S.selId && (live || st === 'crashed') && !S.server.debug ? '↻ Ricompila' : '▶ Avvia';
+  $('#btn-run').textContent = S.server.project && S.server.project.id === S.selId && (live || st === 'crashed') && !S.server.debug ? (S.server.modo === 'elf' ? '↻ Ricarica' : '↻ Ricompila') : '▶ Avvia';
   $('#btn-debug').disabled = $('#btn-run').disabled;
   $('#btn-debug').classList.toggle('on', !!S.server.debug && live);
   $('#btn-reset').disabled = !(live || st === 'crashed' || st === 'stopped') || !S.server.project;
@@ -638,7 +638,7 @@ function renderBanner() {
   const b = $('#banner');
   if (st.status === 'error' && st.buildErrors && st.buildErrors.length) {
     b.className = 'banner error';
-    b.innerHTML = `<h4>Il progetto non compila nel simulatore</h4><ul>${st.buildErrors.slice(0, 8).map((e, i) => `<li>${e.file ? `<a data-e="${i}">${esc(e.file)}${e.line ? ':' + e.line : ''}</a> — ` : ''}<span class="mono small">${esc(e.msg)}</span></li>`).join('')}</ul>`;
+    b.innerHTML = `<h4>${st.modo === 'elf' ? 'Il file .elf non parte' : 'Il progetto non compila nel simulatore'}</h4><ul>${st.buildErrors.slice(0, 8).map((e, i) => `<li>${e.file ? `<a data-e="${i}">${esc(e.file)}${e.line ? ':' + e.line : ''}</a> — ` : ''}<span class="mono small">${esc(e.msg)}</span></li>`).join('')}</ul>`;
     b.hidden = false;
     b.querySelectorAll('a').forEach(a => a.addEventListener('click', () => gotoError(st.buildErrors[+a.dataset.e])));
   } else if (st.status === 'crashed') {
